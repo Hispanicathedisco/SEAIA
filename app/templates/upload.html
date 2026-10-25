@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Upload telemetry</h1>
+<p>Paste JSON as a list of events, or as <code>{"events": [...]}</code>.</p>
+<form method="post" action="/upload">
+  <textarea name="payload" rows="18" cols="100" placeholder='[{"timestamp":"2026-11-10T14:02:11Z","host":"WIN11-LAB","event_id":4688,"process":"powershell.exe","pid":4412,"command_line":"powershell.exe -EncodedCommand SQBFAFgA"}]'></textarea><br>
+  <small class="hint">Request body is limited to 2 MB and passed to Pydantic before
+    any database write.</small><br><br>
+  <button type="submit">Import</button>
+</form>
+{% endblock %}

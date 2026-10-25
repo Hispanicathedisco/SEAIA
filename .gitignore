@@ -1,0 +1,15 @@
+# Secrets and environment
+.env
+.env.*
+!.env.example
+
+# Local SSL Certificates
+certs/
+
+# Python Virtual Environment and Cache
+.venv/
+__pycache__/
+*.pyc
+
+# Local Database
+seaia.db

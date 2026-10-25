@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Incident #{{ incident.id }} — {{ incident.title }}</h1>
+<p>
+  <strong>Rule:</strong> {{ incident.rule }} &nbsp;
+  <strong>Host:</strong> {{ incident.host }} &nbsp;
+  <strong>PID:</strong> {{ incident.pid }} &nbsp;
+  <strong>Severity:</strong>
+  <span class="sev-{{ incident.severity }}">{{ incident.severity }}</span> &nbsp;
+  <strong>Status:</strong> <span class="badge">{{ incident.status }}</span>
+</p>
+
+<form method="post" action="/incident/{{ incident.id }}/investigate">
+  <button type="submit">Run agent investigation</button>
+</form>
+
+{% if assessment %}
+  <h2>Agent report ({{ assessment.model }})</h2>
+  {% set r = assessment.report %}
+  <p><strong>Summary.</strong> {{ r.summary }}</p>
+  <p><strong>Severity:</strong> {{ r.severity }} &nbsp;
+     <strong>Confidence:</strong> {{ r.confidence }}</p>
+
+  <h3>Observations (facts)</h3>
+  <ul>{% for o in r.observations %}<li>{{ o }}</li>{% endfor %}</ul>
+
+  <h3>Interpretations (model reasoning)</h3>
+  <ul>{% for o in r.interpretations %}<li>{{ o }}</li>{% endfor %}</ul>
+
+  <h3>Timeline</h3>
+  <table>
+    <tr><th>Timestamp</th><th>Event</th></tr>
+    {% for t in r.timeline %}
+      <tr><td>{{ t.ts }}</td><td>{{ t.event }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h3>Evidence</h3>
+  <table>
+    <tr><th>Event ID</th><th>Why it matters</th></tr>
+    {% for e in r.evidence %}
+      <tr><td>{{ e.event_id }}</td><td>{{ e.why }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h3>Recommended next steps</h3>
+  <ul>{% for s in r.recommended_next_steps %}<li>{{ s }}</li>{% endfor %}</ul>
+
+  <p class="hint"><em>Uncertainty note:</em> {{ r.uncertainty_note }}</p>
+{% endif %}
+
+<h2>Telemetry for this incident</h2>
+<table>
+  <tr><th>DB id</th><th>ts</th><th>host</th><th>event_id</th><th>process</th>
+      <th>pid</th><th>command_line</th><th>dest_ip:port</th></tr>
+  {% for e in events %}
+  <tr>
+    <td>{{ e.id }}</td><td>{{ e.ts }}</td><td>{{ e.host }}</td>
+    <td>{{ e.event_id }}</td><td>{{ e.process }}</td><td>{{ e.pid }}</td>
+    <td><code>{{ e.command_line }}</code></td>
+    <td>{{ e.dest_ip or '' }}{% if e.dest_port %}:{{ e.dest_port }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>Tool-call audit</h2>
+{% if tool_calls %}
+<table>
+  <tr><th>#</th><th>Tool</th><th>Args</th><th>Result (truncated)</th>
+      <th>Error</th><th>ts</th></tr>
+  {% for t in tool_calls %}
+  <tr>
+    <td>{{ t.id }}</td><td>{{ t.tool_name }}</td>
+    <td><code>{{ t.args }}</code></td>
+    <td><code>{{ (t.result or '')[:400] }}</code></td>
+    <td>{{ t.error or '' }}</td>
+    <td>{{ t.ts }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="hint">No tool calls yet.</p>
+{% endif %}
+{% endblock %}

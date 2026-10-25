@@ -1,0 +1,84 @@
+"""Deterministic detection layer.
+
+Two rules from Phase 1:
+  R1 — Encoded / obfuscated PowerShell execution.
+  R2 — Suspicious process + outbound network activity on the same host+pid.
+"""
+from __future__ import annotations
+import re
+from collections import defaultdict
+from typing import Any, Dict, List, Tuple
+
+# R1 — encoded / obfuscated PowerShell
+POWERSHELL_PROCS = re.compile(r"(?i)\b(powershell|pwsh)(\.exe)?\s*$")
+ENCODED_FLAG = re.compile(r"(?i)(?:^|\s)-(?:enc|encodedcommand)\b")
+
+# R2 — suspicious process set (narrow on purpose; the model does not decide this)
+SUSPICIOUS_PROCS = {
+    "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe",
+    "mshta.exe", "rundll32.exe", "regsvr32.exe", "bitsadmin.exe", "certutil.exe",
+}
+
+# Benign allowlist (never auto-flagged by R2)
+BENIGN_PROCS = {"explorer.exe", "svchost.exe", "chrome.exe", "firefox.exe",
+                "teams.exe", "notepad.exe"}
+
+
+def _r1_check(ev: Dict[str, Any]) -> bool:
+    proc = (ev.get("process") or "").strip().lower()
+    cmd = (ev.get("command_line") or "")
+    if not proc or not POWERSHELL_PROCS.search(proc):
+        return False
+    return bool(ENCODED_FLAG.search(cmd))
+
+
+def _r2_check_group(group_events: List[Dict[str, Any]]) -> bool:
+    """A group is (host, pid) events. R2 fires only when both a process event
+    with a suspicious process AND a network event with dest_ip occur."""
+    has_suspicious_process = False
+    has_outbound = False
+    for ev in group_events:
+        proc = (ev.get("process") or "").lower()
+        if proc in SUSPICIOUS_PROCS and proc not in BENIGN_PROCS:
+            has_suspicious_process = True
+        if ev.get("dest_ip"):
+            has_outbound = True
+    return has_suspicious_process and has_outbound
+
+
+def detect(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Return a list of proposed incidents. Each incident:
+       {rule, host, pid, title, severity, event_ids}
+    """
+    incidents: List[Dict[str, Any]] = []
+
+    # R1
+    for ev in events:
+        if _r1_check(ev):
+            incidents.append({
+                "rule": "R1_encoded_powershell",
+                "host": ev["host"],
+                "pid": ev.get("pid"),
+                "title": f"Encoded PowerShell on {ev['host']} (pid {ev.get('pid')})",
+                "severity": "high",
+                "event_ids": [ev["id"]],
+            })
+
+    # R2 — group by (host, pid)
+    grouped: Dict[Tuple[str, Any], List[Dict[str, Any]]] = defaultdict(list)
+    for ev in events:
+        if ev.get("pid") is not None:
+            grouped[(ev["host"], ev["pid"])].append(ev)
+
+    for (host, pid), group in grouped.items():
+        if _r2_check_group(group):
+            incidents.append({
+                "rule": "R2_suspicious_process_outbound",
+                "host": host,
+                "pid": pid,
+                "title": f"Suspicious process + outbound network on {host} (pid {pid})",
+                "severity": "medium",
+                "event_ids": [e["id"] for e in group],
+            })
+
+    return incidents

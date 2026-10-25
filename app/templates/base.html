@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SEAIA — Security Endpoint AI Agent</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1100px;
+           margin: 2rem auto; padding: 0 1rem; color:#1b1b1b; }
+    nav a { margin-right: 1rem; }
+    table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; }
+    th, td { border: 1px solid #ccc; padding: .35rem .5rem; text-align: left;
+             vertical-align: top; font-size: .9rem; }
+    th { background: #f2f2f2; }
+    .sev-high { color: #b00020; font-weight: 600; }
+    .sev-medium { color: #b26a00; font-weight: 600; }
+    .sev-low, .sev-info { color: #2e7d32; font-weight: 600; }
+    .badge { padding: .1rem .4rem; border-radius: 4px; background:#eee; }
+    pre { background:#f6f6f6; padding:.5rem; overflow:auto; }
+    .hint { color:#666; font-size:.85rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <strong>SEAIA</strong> &nbsp;
+    <a href="/">Incidents</a>
+    <a href="/upload">Upload telemetry</a>
+    <span class="hint">signed in as {{ user }}</span>
+  </nav>
+  <hr>
+  {% block content %}{% endblock %}
+</body>
+</html>

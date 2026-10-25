@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Incidents</h1>
+{% if incidents %}
+<table>
+  <tr><th>ID</th><th>Rule</th><th>Host</th><th>PID</th><th>Severity</th>
+      <th>Status</th><th>Title</th></tr>
+  {% for i in incidents %}
+  <tr>
+    <td><a href="/incident/{{ i.id }}">{{ i.id }}</a></td>
+    <td>{{ i.rule }}</td>
+    <td>{{ i.host }}</td>
+    <td>{{ i.pid }}</td>
+    <td class="sev-{{ i.severity }}">{{ i.severity }}</td>
+    <td><span class="badge">{{ i.status }}</span></td>
+    <td>{{ i.title }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No incidents yet. <a href="/upload">Upload telemetry</a> to create one.</p>
+{% endif %}
+{% endblock %}
