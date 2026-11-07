@@ -227,3 +227,59 @@ text, telemetry, prompts, provider state, or the offending ids. On a failure the
 route stores no assessment and marks the incident `error`; durable failure
 storage arrives in the next task. A successful report is saved with
 `report.model_dump(mode="json")` so timestamps stay ISO-8601 strings.
+
+---
+
+## Database upgrades, failure storage, and rollback
+
+SEAIA versions its SQLite schema with explicit migrations recorded in a
+`schema_migrations` table (version, unique name, UTC applied time). The
+application applies pending migrations automatically at startup.
+
+| Version | Name | What it does |
+|---|---|---|
+| 1 | `0001_baseline_schema` | Records the original tables (`telemetry`, `incidents`, `tool_calls`, `assessments`). Missing ones are created; existing ones are checked for a compatible structure and left untouched. An incompatible table stops startup with a clear error and nothing is recorded. |
+| 2 | `0002_investigation_failures` | Adds the `investigation_failures` table and its index. |
+
+Every migration runs inside its own `BEGIN IMMEDIATE` transaction and is rolled
+back entirely if anything fails, so a failed upgrade never leaves a half-applied
+change. Existing tables and rows (including every telemetry id) are never
+rebuilt, renamed, dropped, or overwritten. A database that records a migration
+this version of SEAIA does not know, or that does not match the recorded names,
+is refused rather than modified.
+
+### Before you upgrade
+
+1. **Stop SEAIA.**
+2. **Back up the SQLite database file** (by default `seaia.db`, or the path in
+   `SEAIA_DB_PATH`) by copying it while SEAIA is stopped. SEAIA does not create
+   backups for you.
+3. Start the new version. Migrations run once, on startup.
+
+### Outcome storage
+
+* A **validated report** is stored in `assessments` and the incident becomes
+  `investigated`, in one transaction. Only `report.model_dump(mode="json")` is
+  stored.
+* A **typed failure** is stored as one sanitized row in `investigation_failures`
+  and the incident becomes `error`, in one transaction. A row holds only the
+  fixed category, a fixed reason code, a correlation id, a retryable flag,
+  bounded fixed-vocabulary details (at most 4096 UTF-8 bytes), a safely bounded
+  model identifier, and a UTC timestamp. It never holds model output, prompts,
+  telemetry, provider or exception text, tracebacks, headers, provider state, or
+  the ids of rejected citations. Failures never enter `assessments`.
+* Each failed attempt is kept as history. The latest failure is the one with the
+  highest row id. Replaying the exact same failure (same correlation id and
+  content) is a harmless no-op; reusing a correlation id with different content
+  is rejected.
+* If a database write fails, neither half of the pair is committed.
+
+### Rolling back
+
+* **Code rollback:** safe at any time. The schema changes are additive, so an
+  older version of the code simply ignores the new tables.
+* **Complete database rollback:** stop SEAIA and restore the pre-upgrade backup
+  you took above. Do not drop tables by hand as a rollback procedure.
+
+Reports stored before this change use the older citation key `event_id`; they
+are kept as they are and are not reinterpreted.

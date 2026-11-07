@@ -513,21 +513,36 @@ def test_success_is_persisted_in_json_mode_and_marks_investigated(ctx):
     assert ctx.db.get_incident(ctx.id)["status"] == "investigated"
 
 
-def test_typed_failure_never_reaches_save_assessment(ctx, monkeypatch):
-    monkeypatch.setattr(agent, "save_assessment",
-                        lambda *a, **k: pytest.fail("save_assessment must not be called"))
+def test_typed_failure_never_reaches_the_success_writer_or_assessments(ctx, monkeypatch):
+    monkeypatch.setattr(agent, "record_investigation_success",
+                        lambda *a, **k: pytest.fail("the success writer must not be called"))
     failure = agent.new_failure(FailureCategory.SCHEMA_INVALID, "schema_violation")
     returned = agent.apply_outcome(ctx.id, failure, model="m")
     assert returned is failure
     assert ctx.db.latest_assessment(ctx.id) is None
     assert ctx.db.get_incident(ctx.id)["status"] == "error"
+    stored = ctx.db.latest_failure(ctx.id)               # failures have their own table
+    assert stored.failure == failure and stored.model == "m"
 
 
-def test_end_to_end_failure_stores_no_assessment(ctx):
+def test_production_apply_outcome_no_longer_uses_the_legacy_helpers(ctx, monkeypatch):
+    def forbidden(*a, **k):
+        pytest.fail("legacy non-atomic helper used by apply_outcome")
+    monkeypatch.setattr(ctx.db, "save_assessment", forbidden)
+    monkeypatch.setattr(ctx.db, "set_incident_status", forbidden)
+    assert not hasattr(agent, "save_assessment") and not hasattr(agent, "set_incident_status")
+    assert agent.apply_outcome(ctx.id, _success(), model="m") is None
+    failure = agent.new_failure(FailureCategory.INVALID_JSON, "syntax_error")
+    assert agent.apply_outcome(ctx.id, failure, model="m") is failure
+
+
+def test_end_to_end_failure_stores_one_failure_and_no_assessment(ctx):
     outcome, _ = run(ctx, [respond_text("done"), respond_text("not json")])
     assert agent.apply_outcome(ctx.id, outcome, model="m") is outcome
     assert ctx.db.latest_assessment(ctx.id) is None
     assert ctx.db.get_incident(ctx.id)["status"] == "error"
+    stored = ctx.db.latest_failure(ctx.id)
+    assert stored.failure == outcome and "not json" not in repr(stored)
 
 
 def test_end_to_end_success_is_stored(ctx):

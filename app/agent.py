@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import settings
-from .db import log_tool_call, save_assessment, set_incident_status
+from .db import (log_tool_call, record_investigation_failure,
+                 record_investigation_success)
 from .evidence import EvidenceLedger, render_initial_evidence, render_tool_result
 from .model_client import (ModelClient, ModelClientError, ModelMessage,
                            ModelResponse, ToolSpec)
@@ -288,19 +289,20 @@ def investigate(incident: Dict[str, Any],
 
 def apply_outcome(incident_id: int, outcome: InvestigationOutcome, *,
                   model: str) -> Optional[InvestigationFailure]:
-    """Persist a typed outcome; return the failure (if any) for the caller.
+    """Persist a typed outcome atomically; return the failure (if any).
 
-    Success: store ONLY ``report.model_dump(mode="json")`` (so timestamps are
-    ISO-8601 strings, never ``str(datetime)``) and mark ``investigated``.
-    Failure: store nothing, mark ``error``, and hand the failure back so the
-    route can report just its category and correlation reference. Durable
-    failure storage is added in the next task.
+    Success: one transaction stores ONLY ``report.model_dump(mode="json")`` in
+    ``assessments`` and marks the incident ``investigated``.
+    Failure: one transaction stores ONE sanitized row in
+    ``investigation_failures`` (never in ``assessments``) and marks the
+    incident ``error``; the failure is handed back so the route can report just
+    its category and correlation reference. Database errors propagate and leave
+    nothing half-committed. Only typed outcomes are accepted.
     """
     if isinstance(outcome, InvestigationSuccess):
-        save_assessment(incident_id, model, outcome.report.model_dump(mode="json"))
-        set_incident_status(incident_id, "investigated")
+        record_investigation_success(incident_id, outcome, model=model)
         return None
     if isinstance(outcome, InvestigationFailure):
-        set_incident_status(incident_id, "error")
+        record_investigation_failure(incident_id, outcome, model=model)
         return outcome
     raise TypeError("unexpected investigation outcome type")
