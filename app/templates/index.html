@@ -11,8 +11,8 @@
     <td>{{ i.rule }}</td>
     <td>{{ i.host }}</td>
     <td>{{ i.pid }}</td>
-    <td class="sev-{{ i.severity }}">{{ i.severity }}</td>
-    <td><span class="badge">{{ i.status }}</span></td>
+    <td class="{{ i.severity_class }}">{{ i.severity }}</td>
+    <td><span class="badge {{ i.status_class }}">{{ i.status }}</span></td>
     <td>{{ i.title }}</td>
   </tr>
   {% endfor %}

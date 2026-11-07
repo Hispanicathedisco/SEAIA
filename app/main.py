@@ -24,13 +24,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from . import agent as agent_module
 from .config import settings
-from .db import (create_incident_if_new, get_events_by_ids, get_events_for_incident,
-                 get_incident, init_db, insert_events, latest_assessment,
-                 list_incidents, list_tool_calls, set_incident_status)
+from .db import (create_incident_if_new, get_events_by_ids, init_db,
+                 insert_events, list_incidents)
 from .detection import detect
+from .incident_page import build_index_rows, load_incident_page
+from .investigation_service import ServiceResult, run_investigation
 from .models import TelemetryEvent
+
+# Fixed response text. No exception type, message, or traceback ever enters a
+# response; unexpected errors are logged server-side only.
+INVESTIGATION_ERROR_TEXT = "The investigation could not be completed."
+INVESTIGATION_SAVE_ERROR_TEXT = "The investigation result could not be saved."
 
 BASE_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -93,7 +98,7 @@ def healthz():
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, user: str = Depends(require_auth)):
-    incidents = list_incidents()
+    incidents = build_index_rows(list_incidents())
     return templates.TemplateResponse(
         request, "index.html", {"incidents": incidents, "user": user}
     )
@@ -154,52 +159,28 @@ async def upload(request: Request, user: str = Depends(require_auth)):
 @app.get("/incident/{incident_id}", response_class=HTMLResponse)
 def incident_detail(incident_id: int, request: Request,
                     user: str = Depends(require_auth)):
-    incident = get_incident(incident_id)
-    if not incident:
+    # The presentation layer validates stored data and builds a narrow view;
+    # the template receives only ``page`` and ``user``.
+    page = load_incident_page(incident_id)
+    if page is None:
         raise HTTPException(404, "Incident not found")
-    events = get_events_for_incident(incident_id)
-    
-    # Renamed this to 'tool_calls' to match the dictionary below
-    tool_calls = list_tool_calls(incident_id) 
-    
-    assessment = latest_assessment(incident_id)
     return templates.TemplateResponse(
-        request,
-        "incident.html",
-        {
-            "user": user,
-            "incident": incident,
-            "events": events,
-            "tool_calls": tool_calls,
-            "assessment": assessment,
-        },
-    )
+        request, "incident.html", {"user": user, "page": page})
 
 
 @app.post("/incident/{incident_id}/investigate")
 def investigate(incident_id: int, user: str = Depends(require_auth)):
-    incident = get_incident(incident_id)
-    if not incident:
+    # The service persists the typed outcome and returns a fixed result. No
+    # exception type, message, or traceback ever reaches this response.
+    result = run_investigation(incident_id, model=settings.gemini_model)
+    if result is ServiceResult.NOT_FOUND:
         raise HTTPException(404, "Incident not found")
-    events = get_events_for_incident(incident_id)
-
-    try:
-        outcome = agent_module.investigate(incident, events)
-    except Exception as exc:  # noqa: BLE001 — return a safe message to the UI
-        # Unexpected programming/runtime errors only. Typed validation and
-        # model-client failures arrive as an InvestigationFailure outcome.
-        import traceback
-        traceback.print_exc()   # <-- add this line
-        set_incident_status(incident_id, "error")
-        raise HTTPException(
-            500, f"Investigation failed: {type(exc).__name__}") from exc
-
-    # apply_outcome stores ONLY report.model_dump(mode="json") on success and
-    # stores nothing on a typed failure (it marks the incident "error").
-    failure = agent_module.apply_outcome(
-        incident_id, outcome, model=settings.gemini_model)
-    if failure is not None:
-        # Only the fixed category and the correlation reference are exposed.
-        raise HTTPException(
-            500, f"Investigation failed: {failure.public_message}")
-    return RedirectResponse(url=f"/incident/{incident_id}", status_code=303)
+    if result is ServiceResult.UNEXPECTED_ERROR:
+        raise HTTPException(500, INVESTIGATION_ERROR_TEXT)
+    if result is ServiceResult.PERSISTENCE_FAILED:
+        raise HTTPException(500, INVESTIGATION_SAVE_ERROR_TEXT)
+    if result in (ServiceResult.COMPLETED, ServiceResult.FAILED_RECORDED):
+        # The incident page then shows either the successful report or the
+        # safe failure panel.
+        return RedirectResponse(url=f"/incident/{incident_id}", status_code=303)
+    raise HTTPException(500, INVESTIGATION_ERROR_TEXT)      # unknown result: fail closed

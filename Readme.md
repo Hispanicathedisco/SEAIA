@@ -283,3 +283,49 @@ is refused rather than modified.
 
 Reports stored before this change use the older citation key `event_id`; they
 are kept as they are and are not reinterpreted.
+
+---
+
+## The incident page and investigation statuses
+
+An incident has one of these statuses:
+
+| Status | Meaning |
+|---|---|
+| `open` | No current completed investigation. |
+| `investigated` | A validated report was saved. |
+| `error` | A typed failure was saved (see `investigation_failures`). |
+| `error_unrecorded` | An unexpected error occurred and **no** typed failure was saved. |
+
+The incident page (`/incident/{id}`) is built from small view models in
+`app/incident_page.py`, not from raw database rows:
+
+* **Failure panel (`error`):** shows only a fixed, server-chosen message for the
+  failure category, the category code, the 12-character reference, a fixed retry
+  sentence, and the saved UTC time. It never shows the reason code, details,
+  model identifier, rejected citation ids, model output, prompts, telemetry,
+  provider or exception text, or database internals. If the stored failure
+  cannot be revalidated, or no record exists, a generic panel is shown with no
+  reference.
+* **`error_unrecorded`:** always the generic panel. The stored-failure table is
+  not read for this status, so an older failure's reference can never be shown
+  for a newer unexpected error.
+* **Reports:** only a stored report that revalidates through
+  `InvestigationReport` is shown. Reports from older versions (for example with
+  the retired `event_id` citation key), corrupt, oversized, or malformed JSON
+  show a fixed "stored report unavailable" message instead. Stored rows are
+  never modified. The newest assessment is the current report only when the
+  incident is `investigated`; otherwise an older valid report (found within the
+  newest five) appears only in a separate section headed "Previous successful
+  report", marked historical and not the current result.
+* **Investigate button:** a persisted success or a persisted typed failure
+  redirects back to the incident page (HTTP 303). An unexpected error or a
+  failure to save returns a fixed generic HTTP 500 message with no exception
+  type, message, or traceback (the traceback goes to the server log only).
+* **Templates:** autoescaping stays on; there is no `|safe`, no `Markup`, no
+  JavaScript, and CSS class names come only from fixed server-side mappings.
+
+Route behavior is checked in the offline tests by reading `main.py`'s source,
+because FastAPI is not installed in the test environment. **Required gate:**
+the real FastAPI routes (redirects, 404, generic 500 bodies, template
+rendering through the framework) must be exercised once FastAPI is installed.

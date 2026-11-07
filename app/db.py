@@ -816,3 +816,40 @@ def latest_failure(incident_id: int) -> Optional[StoredFailure]:
             "FROM investigation_failures WHERE incident_id = ? "
             "ORDER BY id DESC LIMIT 1", (incident_id,)).fetchone()
     return _decode_stored_failure(row) if row else None
+
+
+# ============================ incident status values ========================
+#
+# Plain strings in the existing `incidents.status` column; no schema change.
+#   open             no current completed attempt
+#   investigated     a validated report was persisted
+#   error            a typed InvestigationFailure was atomically persisted
+#   error_unrecorded an unexpected error occurred and NO typed failure was
+#                    persisted (so no stored failure may be shown for it)
+
+STATUS_OPEN = "open"
+STATUS_INVESTIGATED = "investigated"
+STATUS_ERROR = "error"
+STATUS_ERROR_UNRECORDED = "error_unrecorded"
+
+MAX_RECENT_ASSESSMENTS = 5
+
+
+def recent_assessment_rows(incident_id: int,
+                           limit: int = MAX_RECENT_ASSESSMENTS) -> List[Dict[str, Any]]:
+    """Newest-first raw assessment rows for the presentation layer.
+
+    Read-only and bounded: parameterized, ordered by row id descending, and
+    hard-capped at MAX_RECENT_ASSESSMENTS rows. `report_json` is returned as
+    stored text and is NOT parsed here, so corrupt or legacy content cannot
+    raise inside the database layer.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive integer")
+    effective = min(limit, MAX_RECENT_ASSESSMENTS)
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, model, report_json, ts FROM assessments "
+            "WHERE incident_id = ? ORDER BY id DESC LIMIT ?",
+            (incident_id, effective)).fetchall()
+    return [dict(row) for row in rows]

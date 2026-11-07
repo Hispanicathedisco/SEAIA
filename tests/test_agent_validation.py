@@ -560,15 +560,17 @@ def test_apply_outcome_rejects_unexpected_types(ctx, bad):
 
 def test_main_py_never_saves_raw_or_typed_outcomes_directly():
     # main.py cannot be imported offline (FastAPI is not installed here), so
-    # check its source statically.
+    # check its source statically. Persistence now lives in the framework-free
+    # investigation service (see test_investigation_service.py for the route
+    # mapping checks); main.py itself must not touch outcomes or assessments.
     source = (Path(agent.__file__).parent / "main.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    assert "save_assessment" not in source
-    calls = {n.func.attr for n in ast.walk(tree)
-             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
-    assert "apply_outcome" in calls and "investigate" in calls
-    assert "failure.public_message" in source          # only category + reference
-    assert "set_incident_status(incident_id, \"error\")" in source   # unexpected-error path kept
+    for forbidden in ("save_assessment", "apply_outcome", "InvestigationFailure",
+                      "StoredFailure", "latest_assessment", "public_message"):
+        assert forbidden not in source, forbidden
+    called = {n.func.id for n in ast.walk(tree)
+              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert "run_investigation" in called
 
 
 def test_opaque_state_is_still_never_exposed_in_outcomes(ctx):
