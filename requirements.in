@@ -1,0 +1,11 @@
+# Runtime dependency inputs (pip-tools source of truth).
+# Compile a pinned lock with:
+#   pip-compile requirements.in -o requirements.txt
+# These mirror the top-level runtime dependencies the application imports.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+jinja2>=3.1
+pydantic>=2.6
+python-multipart>=0.0.9
+openai>=1.30
+python-dotenv>=1.0

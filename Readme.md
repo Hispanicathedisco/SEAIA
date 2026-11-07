@@ -116,3 +116,34 @@ Note: The application will start at https://127.0.0.1:8443
 
 
 
+
+---
+
+## Running the offline tests
+
+The baseline test suite is offline by inspection: no test constructs the LLM
+client, reads API credentials, starts the web server, or opens your real
+`seaia.db` (each test uses an isolated temporary SQLite database). Note that
+this is enforced by how the tests are written, not by a socket-blocking
+plugin; pytest does not yet mechanically prevent network access.
+
+If your environment already has the runtime dependencies installed, run the
+suite from the `SEAIA/` project root with:
+
+```
+python -m pytest
+```
+
+Dependency inputs are managed with pip-tools (`requirements.in` and
+`requirements-dev.in`). Compiled, pinned lock files are **not committed yet**:
+lock generation is pending because pip-tools is not available in the current
+environment and dependencies may not be installed here. Once pip-tools is
+available, generate the locks from the `.in` sources with:
+
+```
+pip-compile requirements.in -o requirements.txt
+pip-compile requirements-dev.in -o requirements-dev.txt
+```
+
+After the dev lock exists, the reproducible install becomes
+`pip install -r requirements-dev.txt`.
