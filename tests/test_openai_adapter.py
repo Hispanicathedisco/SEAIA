@@ -481,7 +481,9 @@ OLD_TOOLS_SCHEMA = [
     {"type": "function", "function": {
         "name": "get_process_context",
         "description": "Return process name, parent, command line, user, "
-                       "and timestamp for a given host + pid.",
+                       "and timestamp for a given host + pid. The result "
+                       "includes telemetry_id (the only citable evidence id) "
+                       "and source_event_id (the Windows event number).",
         "parameters": {"type": "object", "properties": {
             "host": {"type": "string"}, "pid": {"type": "integer", "minimum": 0}},
             "required": ["host", "pid"], "additionalProperties": False}}},
@@ -489,18 +491,26 @@ OLD_TOOLS_SCHEMA = [
         "name": "get_related_events",
         "description": "Return telemetry events on host between "
                        "start_time and end_time, optionally filtered by "
-                       "event_ids.",
+                       "source_event_ids (Windows source event numbers, NOT "
+                       "SQLite telemetry IDs). Each event has telemetry_id "
+                       "(citable) and source_event_id.",
         "parameters": {"type": "object", "properties": {
             "host": {"type": "string"},
             "start_time": {"type": "string", "format": "date-time"},
             "end_time": {"type": "string", "format": "date-time"},
-            "event_ids": {"type": "array", "items": {"type": "integer"}}},
+            "source_event_ids": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "maxItems": 100,
+                "description": "Windows source event numbers, not "
+                               "SQLite telemetry IDs."}},
             "required": ["host", "start_time", "end_time"],
             "additionalProperties": False}}},
     {"type": "function", "function": {
         "name": "get_network_connections",
         "description": "Return outbound network records for host + pid "
-                       "within +/- time_window_minutes.",
+                       "within +/- time_window_minutes. Each record has "
+                       "telemetry_id (citable) and source_event_id.",
         "parameters": {"type": "object", "properties": {
             "host": {"type": "string"}, "pid": {"type": "integer", "minimum": 0},
             "time_window_minutes": {"type": "integer", "minimum": 1,
@@ -509,7 +519,7 @@ OLD_TOOLS_SCHEMA = [
 ]
 
 
-def test_tool_schema_on_the_wire_matches_the_pre_task3_schema():
+def test_tool_schema_on_the_wire_matches_the_expected_schema():
     from app.agent import TOOL_SPECS
     client, comps = make_client([raw_response(content="x")])
     client.generate(USER_HI, tools=TOOL_SPECS)

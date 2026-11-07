@@ -35,11 +35,36 @@ class ProcessContextArgs(BaseModel):
     pid: int = Field(..., ge=0, le=10_000_000)
 
 
+MAX_SOURCE_EVENT_IDS = 100
+MAX_SOURCE_EVENT_NUMBER = 65535
+# Strict integer: rejects bool, float (even 1.0), numeric strings and null.
+SourceEventNumber = Annotated[
+    int, Field(strict=True, ge=0, le=MAX_SOURCE_EVENT_NUMBER)]
+
+
 class RelatedEventsArgs(BaseModel):
+    # Unknown arguments are rejected (not ignored) so a call using the retired
+    # ambiguous name ``event_ids`` fails safely instead of silently running an
+    # unfiltered, broader query.
+    model_config = ConfigDict(extra="forbid")
+
     host: str = Field(..., min_length=1, max_length=128)
     start_time: datetime
     end_time: datetime
-    event_ids: List[int] = Field(default_factory=list)
+    # Windows/Sysmon/Event Log event NUMBERS (not SQLite telemetry IDs): a real
+    # list of at most 100 strict integers in 0..65535. Nothing is truncated or
+    # normalized; out-of-bounds input is rejected before any query runs.
+    source_event_ids: List[SourceEventNumber] = Field(default_factory=list)
+
+    @field_validator("source_event_ids", mode="before")
+    @classmethod
+    def _source_event_ids_is_a_bounded_list(cls, value):
+        if not isinstance(value, list):
+            raise ValueError("source_event_ids must be a JSON array")
+        if len(value) > MAX_SOURCE_EVENT_IDS:
+            raise ValueError(
+                f"source_event_ids has more than {MAX_SOURCE_EVENT_IDS} entries")
+        return value
 
 
 class NetworkConnArgs(BaseModel):
@@ -137,11 +162,16 @@ class TimelineEntry(BaseModel):
 
 
 class EvidenceCitation(BaseModel):
-    """A citation of one telemetry row. ``event_id`` is the telemetry DB id."""
+    """A citation of one SQLite telemetry row.
+
+    ``telemetry_id`` is ``telemetry.id`` and the ONLY citable identity. The
+    Windows event number is ``source_event_id`` and is never citable. The
+    retired key ``event_id`` is rejected as an unknown field.
+    """
     model_config = ConfigDict(extra="forbid")
 
     # strict int: rejects bool, float (even 1.0), and numeric strings.
-    event_id: Annotated[int, Field(strict=True, gt=0, le=MAX_SQLITE_INTEGER)]
+    telemetry_id: Annotated[int, Field(strict=True, gt=0, le=MAX_SQLITE_INTEGER)]
     why: _text(MAX_EVIDENCE_WHY_CHARS)
 
 
@@ -153,7 +183,7 @@ class InvestigationReport(BaseModel):
         ``MAX_EVIDENCE_RAW_ENTRIES`` (200) entries; more is rejected before any
         normalization, so an oversized duplicate list cannot be used as a
         cheap resource-exhaustion vector.
-      * Entries are de-duplicated by ``event_id``. First-seen order is kept and
+      * Entries are de-duplicated by ``telemetry_id``. First-seen order is kept and
         the FIRST ``why`` wins; later duplicates are discarded even when their
         explanation differs (explanations are never merged or concatenated).
       * The de-duplicated list may contain at most ``MAX_EVIDENCE_ENTRIES``
@@ -226,9 +256,9 @@ class InvestigationReport(BaseModel):
         seen = set()
         unique: List[EvidenceCitation] = []
         for citation in value:
-            if citation.event_id in seen:
+            if citation.telemetry_id in seen:
                 continue  # first-seen entry (and its explanation) wins
-            seen.add(citation.event_id)
+            seen.add(citation.telemetry_id)
             unique.append(citation)
         if len(unique) > MAX_EVIDENCE_ENTRIES:
             raise ValueError(

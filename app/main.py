@@ -28,8 +28,7 @@ from . import agent as agent_module
 from .config import settings
 from .db import (create_incident_if_new, get_events_by_ids, get_events_for_incident,
                  get_incident, init_db, insert_events, latest_assessment,
-                 list_incidents, list_tool_calls, save_assessment,
-                 set_incident_status)
+                 list_incidents, list_tool_calls, set_incident_status)
 from .detection import detect
 from .models import TelemetryEvent
 
@@ -185,14 +184,22 @@ def investigate(incident_id: int, user: str = Depends(require_auth)):
     events = get_events_for_incident(incident_id)
 
     try:
-        report = agent_module.investigate(incident, events)
+        outcome = agent_module.investigate(incident, events)
     except Exception as exc:  # noqa: BLE001 — return a safe message to the UI
+        # Unexpected programming/runtime errors only. Typed validation and
+        # model-client failures arrive as an InvestigationFailure outcome.
         import traceback
         traceback.print_exc()   # <-- add this line
         set_incident_status(incident_id, "error")
         raise HTTPException(
             500, f"Investigation failed: {type(exc).__name__}") from exc
 
-    save_assessment(incident_id, settings.gemini_model, report)
-    set_incident_status(incident_id, "investigated")
+    # apply_outcome stores ONLY report.model_dump(mode="json") on success and
+    # stores nothing on a typed failure (it marks the incident "error").
+    failure = agent_module.apply_outcome(
+        incident_id, outcome, model=settings.gemini_model)
+    if failure is not None:
+        # Only the fixed category and the correlation reference are exposed.
+        raise HTTPException(
+            500, f"Investigation failed: {failure.public_message}")
     return RedirectResponse(url=f"/incident/{incident_id}", status_code=303)

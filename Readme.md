@@ -177,3 +177,53 @@ pip-compile requirements-dev.in -o requirements-dev.txt
 
 After the dev lock exists, the reproducible install becomes
 `pip install -r requirements-dev.txt`.
+
+---
+
+## Evidence identity and investigation outcomes
+
+Two different numbers describe a telemetry row, and SEAIA never mixes them:
+
+| Name | Meaning | Citable? |
+|---|---|---|
+| `telemetry_id` | The SQLite `telemetry.id` of the row | **Yes, the only citable id** |
+| `source_event_id` | The Windows / Sysmon / Event Log event number (for example 4688) | No |
+
+The database columns keep their old names (`id`, `event_id`); the distinction is
+made where data crosses to the model. The initial evidence, all three tool
+results, and the report's `evidence[].telemetry_id` use the new names, and the
+legacy keys `id` and `event_id` are not shown to the model. `get_related_events`
+filters with `source_event_ids` (Windows event numbers). The retired argument
+`event_ids` is rejected with a validation error rather than ignored, so an old
+call cannot silently turn into a broader, unfiltered query. A report that uses
+the old `event_id` citation key is rejected as an unknown field. Stored audit
+text and any older stored assessments keep their legacy keys and are never
+reinterpreted.
+
+### What counts as visible evidence
+
+A citation is accepted only if its `telemetry_id` was actually shown to the
+model in this investigation: a row of the initial incident evidence, the row
+from a successful `get_process_context` (when found), or a row of a successful
+`get_related_events` / `get_network_connections` result. Failed, rejected,
+malformed, unknown, and over-budget tool calls add nothing. Results are shown in
+whole rows within a 12,000-byte budget; omitted rows are reported with
+`truncated` / `omitted_rows` and cannot be cited until a tool returns them. This
+checks that evidence was *shown*; it is not authorization (restricting tools to
+the incident's host is later work).
+
+### Typed outcomes
+
+`investigate()` returns either `InvestigationSuccess` (a validated
+`InvestigationReport` plus the sorted visible ids) or `InvestigationFailure`,
+never a fabricated report. Failure categories: `empty_output`,
+`oversized_output` (over 64 KiB), `invalid_json` (strict: duplicate keys, NaN,
+BOM, code fences and nesting bombs are rejected and nothing is repaired),
+`not_an_object`, `schema_invalid`, `citation_invalid`, `evidence_policy`
+(`no_visible_evidence` or `evidence_required`; every successful report must cite
+at least one visible row), `model_protocol` (tool calls in the final response),
+and `model_client`. Failures hold only fixed codes and a correlation id: no model
+text, telemetry, prompts, provider state, or the offending ids. On a failure the
+route stores no assessment and marks the incident `error`; durable failure
+storage arrives in the next task. A successful report is saved with
+`report.model_dump(mode="json")` so timestamps stay ISO-8601 strings.

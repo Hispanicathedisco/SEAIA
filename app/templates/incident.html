@@ -37,9 +37,9 @@
 
   <h3>Evidence</h3>
   <table>
-    <tr><th>Event ID</th><th>Why it matters</th></tr>
+    <tr><th>Telemetry ID</th><th>Why it matters</th></tr>
     {% for e in r.evidence %}
-      <tr><td>{{ e.event_id }}</td><td>{{ e.why }}</td></tr>
+      <tr><td>{{ e.telemetry_id }}</td><td>{{ e.why }}</td></tr>
     {% endfor %}
   </table>
 
@@ -51,7 +51,7 @@
 
 <h2>Telemetry for this incident</h2>
 <table>
-  <tr><th>DB id</th><th>ts</th><th>host</th><th>event_id</th><th>process</th>
+  <tr><th>Telemetry ID</th><th>ts</th><th>host</th><th>Source event ID</th><th>process</th>
       <th>pid</th><th>command_line</th><th>dest_ip:port</th></tr>
   {% for e in events %}
   <tr>

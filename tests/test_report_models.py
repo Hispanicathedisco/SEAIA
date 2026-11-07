@@ -43,8 +43,8 @@ def valid_report(**overrides):
             {"ts": "2026-11-10T14:02:20Z", "event": "Outbound connection"},
         ],
         "evidence": [
-            {"event_id": 2, "why": "Encoded command line"},
-            {"event_id": 3, "why": "Outbound to 203.0.113.42:443"},
+            {"telemetry_id": 2, "why": "Encoded command line"},
+            {"telemetry_id": 3, "why": "Outbound to 203.0.113.42:443"},
         ],
         "recommended_next_steps": ["Isolate the host for review."],
         "uncertainty_note": "Decoded payload was not available.",
@@ -54,11 +54,11 @@ def valid_report(**overrides):
 
 
 def dup_evidence(n, id_=1):
-    return [{"event_id": id_, "why": f"why {i}"} for i in range(n)]
+    return [{"telemetry_id": id_, "why": f"why {i}"} for i in range(n)]
 
 
 def unique_evidence(n, start=1):
-    return [{"event_id": start + i, "why": f"why {i}"} for i in range(n)]
+    return [{"telemetry_id": start + i, "why": f"why {i}"} for i in range(n)]
 
 
 # ----------------------------- valid reports -----------------------------
@@ -69,7 +69,7 @@ def test_complete_valid_report():
     assert r.confidence == 0.8
     assert len(r.timeline) == 2
     assert r.timeline[0].ts == datetime(2026, 11, 10, 14, 2, 11, tzinfo=timezone.utc)
-    assert [e.event_id for e in r.evidence] == [2, 3]
+    assert [e.telemetry_id for e in r.evidence] == [2, 3]
 
 
 @pytest.mark.parametrize("severity", ["high", "medium", "low", "info"])
@@ -134,7 +134,7 @@ def test_missing_nested_required_fields_rejected():
         del data["timeline"][0][key]
         with pytest.raises(ValidationError):
             InvestigationReport.model_validate(data)
-    for key in ("event_id", "why"):
+    for key in ("telemetry_id", "why"):
         data = valid_report()
         del data["evidence"][0][key]
         with pytest.raises(ValidationError):
@@ -165,7 +165,7 @@ def test_nested_models_forbid_extras_directly():
         TimelineEntry.model_validate(
             {"ts": "2026-11-10T14:00:00Z", "event": "e", "x": 1})
     with pytest.raises(ValidationError):
-        EvidenceCitation.model_validate({"event_id": 1, "why": "w", "x": 1})
+        EvidenceCitation.model_validate({"telemetry_id": 1, "why": "w", "x": 1})
 
 
 # ------------------------------ wrong types -------------------------------
@@ -179,7 +179,7 @@ def test_nested_models_forbid_extras_directly():
     ("interpretations", [1.5]), ("interpretations", "x"),
     ("recommended_next_steps", [0]), ("recommended_next_steps", "x"),
     ("timeline", "x"), ("timeline", {"ts": "t"}), ("timeline", ["x"]),
-    ("evidence", "x"), ("evidence", {"event_id": 1}), ("evidence", [1]),
+    ("evidence", "x"), ("evidence", {"telemetry_id": 1}), ("evidence", [1]),
     ("evidence", None),
 ])
 def test_incorrect_field_types_rejected(field, value):
@@ -205,20 +205,20 @@ def test_nested_text_wrong_types_rejected():
                                    [1], MAX_SQLITE_INTEGER + 1])
 def test_invalid_evidence_ids_rejected(value):
     with pytest.raises(ValidationError):
-        EvidenceCitation.model_validate({"event_id": value, "why": "w"})
+        EvidenceCitation.model_validate({"telemetry_id": value, "why": "w"})
 
 
 @pytest.mark.parametrize("value", [1, 2, 10_000, MAX_SQLITE_INTEGER])
 def test_valid_evidence_ids_accepted(value):
     assert EvidenceCitation.model_validate(
-        {"event_id": value, "why": "w"}).event_id == value
+        {"telemetry_id": value, "why": "w"}).telemetry_id == value
 
 
 def test_invalid_evidence_id_inside_report_rejected():
     for bad in (0, -5):
         with pytest.raises(ValidationError):
             InvestigationReport.model_validate(
-                valid_report(evidence=[{"event_id": bad, "why": "w"}]))
+                valid_report(evidence=[{"telemetry_id": bad, "why": "w"}]))
 
 
 # --------------------- string lengths: min, max, max+1 ---------------------
@@ -282,12 +282,12 @@ def test_timeline_event_text_bounds():
 
 
 def test_evidence_why_text_bounds():
-    assert EvidenceCitation.model_validate({"event_id": 1, "why": "a"}).why == "a"
+    assert EvidenceCitation.model_validate({"telemetry_id": 1, "why": "a"}).why == "a"
     assert len(EvidenceCitation.model_validate(
-        {"event_id": 1, "why": "a" * 1000}).why) == 1000
+        {"telemetry_id": 1, "why": "a" * 1000}).why) == 1000
     for bad in ("", "a" * 1001):
         with pytest.raises(ValidationError):
-            EvidenceCitation.model_validate({"event_id": 1, "why": bad})
+            EvidenceCitation.model_validate({"telemetry_id": 1, "why": bad})
 
 
 # ------------------------------ collections -------------------------------
@@ -353,20 +353,20 @@ def test_naive_datetime_object_rejected():
 
 def test_duplicate_evidence_deduplicated_first_seen_order():
     r = InvestigationReport.model_validate(valid_report(evidence=[
-        {"event_id": 5, "why": "five"},
-        {"event_id": 2, "why": "two"},
-        {"event_id": 5, "why": "five again"},
-        {"event_id": 9, "why": "nine"},
-        {"event_id": 2, "why": "two again"},
+        {"telemetry_id": 5, "why": "five"},
+        {"telemetry_id": 2, "why": "two"},
+        {"telemetry_id": 5, "why": "five again"},
+        {"telemetry_id": 9, "why": "nine"},
+        {"telemetry_id": 2, "why": "two again"},
     ]))
-    assert [(e.event_id, e.why) for e in r.evidence] == [
+    assert [(e.telemetry_id, e.why) for e in r.evidence] == [
         (5, "five"), (2, "two"), (9, "nine")]
 
 
 def test_conflicting_explanations_keep_first_and_never_merge():
     r = InvestigationReport.model_validate(valid_report(evidence=[
-        {"event_id": 7, "why": "benign admin task"},
-        {"event_id": 7, "why": "definitely malware"},
+        {"telemetry_id": 7, "why": "benign admin task"},
+        {"telemetry_id": 7, "why": "definitely malware"},
     ]))
     assert len(r.evidence) == 1
     assert r.evidence[0].why == "benign admin task"
@@ -374,7 +374,7 @@ def test_conflicting_explanations_keep_first_and_never_merge():
 
 def test_identical_duplicates_collapse():
     r = InvestigationReport.model_validate(valid_report(
-        evidence=[{"event_id": 4, "why": "same"}] * 3))
+        evidence=[{"telemetry_id": 4, "why": "same"}] * 3))
     assert len(r.evidence) == 1
 
 
@@ -382,8 +382,8 @@ def test_invalid_duplicate_entry_still_rejected():
     # A later duplicate with an invalid payload is not silently dropped.
     with pytest.raises(ValidationError):
         InvestigationReport.model_validate(valid_report(evidence=[
-            {"event_id": 4, "why": "ok"},
-            {"event_id": 4, "why": ""},
+            {"telemetry_id": 4, "why": "ok"},
+            {"telemetry_id": 4, "why": ""},
         ]))
 
 
@@ -401,7 +401,7 @@ def test_raw_evidence_200_with_100_unique_accepted():
     assert len(raw) == 200
     r = InvestigationReport.model_validate(valid_report(evidence=raw))
     assert len(r.evidence) == 100
-    assert [e.event_id for e in r.evidence] == list(range(1, 101))
+    assert [e.telemetry_id for e in r.evidence] == list(range(1, 101))
 
 
 def test_raw_evidence_above_200_rejected_even_if_all_duplicates():
@@ -447,7 +447,7 @@ def test_json_mode_serialization_preserves_template_field_names():
     dumped = InvestigationReport.model_validate(valid_report()).model_dump(mode="json")
     assert list(dumped.keys()) == REPORT_FIELDS
     assert set(dumped["timeline"][0].keys()) == {"ts", "event"}
-    assert set(dumped["evidence"][0].keys()) == {"event_id", "why"}
+    assert set(dumped["evidence"][0].keys()) == {"telemetry_id", "why"}
 
 
 def test_json_mode_timestamp_is_iso_8601_string_and_json_safe():
@@ -487,7 +487,7 @@ def test_template_references_only_model_field_names():
         assert f"r.{field}" in template, field
     assert set(re.findall(r"\br\.(\w+)", template)) <= set(REPORT_FIELDS)
     assert set(re.findall(r"\bt\.(ts|event)\b", template)) == {"ts", "event"}
-    assert set(re.findall(r"\be\.(event_id|why)\b", template)) == {"event_id", "why"}
+    assert set(re.findall(r"\be\.(telemetry_id|why)\b", template)) == {"telemetry_id", "why"}
 
 
 # ------------------------------ inert strings ------------------------------
@@ -513,7 +513,7 @@ def test_hostile_text_is_preserved_verbatim(payload):
         interpretations=[payload],
         recommended_next_steps=[payload],
         timeline=[{"ts": "2026-11-10T14:00:00Z", "event": payload}],
-        evidence=[{"event_id": 1, "why": payload}],
+        evidence=[{"telemetry_id": 1, "why": payload}],
     )
     dumped = InvestigationReport.model_validate(data).model_dump(mode="json")
     assert dumped["summary"] == payload
@@ -581,7 +581,7 @@ def test_whitespace_only_rejected_on_nested_models_directly(blank):
     with pytest.raises(ValidationError):
         TimelineEntry.model_validate({"ts": "2026-11-10T14:00:00Z", "event": blank})
     with pytest.raises(ValidationError):
-        EvidenceCitation.model_validate({"event_id": 1, "why": blank})
+        EvidenceCitation.model_validate({"telemetry_id": 1, "why": blank})
 
 
 PADDED_VALUES = [
@@ -692,7 +692,7 @@ def test_oversized_timeline_with_invalid_nested_data_hits_raw_guard_only():
 
 
 def test_oversized_evidence_with_invalid_nested_data_hits_raw_guard_only():
-    data = valid_report(evidence=[{"event_id": -1, "why": ""}] * 201)
+    data = valid_report(evidence=[{"telemetry_id": -1, "why": ""}] * 201)
     snapshot = deepcopy(data)
     with pytest.raises(ValidationError) as info:
         InvestigationReport.model_validate(data)
