@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.openai_adapter as adapter
+from app.config import Secret
 from app.model_client import (
     ModelAuthenticationError, ModelConfigurationError, ModelMessage,
     ModelProviderError, ModelRateLimitError, ModelResponse,
@@ -232,9 +233,9 @@ def test_build_default_client_reads_settings_at_call_time(monkeypatch):
         return make_bindings([raw_response(content="ok")])[0]
 
     monkeypatch.setattr(adapter, "load_openai_bindings", fake_loader)
-    monkeypatch.setattr(adapter.settings, "gemini_api_key", "test-key-value", raising=False)
-    monkeypatch.setattr(adapter.settings, "gemini_base_url", "https://x.invalid/", raising=False)
-    monkeypatch.setattr(adapter.settings, "gemini_model", "configured-model", raising=False)
+    monkeypatch.setattr(adapter.settings, "llm_api_key", Secret("test-key-value"), raising=False)
+    monkeypatch.setattr(adapter.settings, "llm_base_url", "https://x.invalid/", raising=False)
+    monkeypatch.setattr(adapter.settings, "llm_model", "configured-model", raising=False)
     monkeypatch.setattr(adapter.settings, "llm_timeout_seconds", 12.5, raising=False)
     client = adapter.build_default_client()
     assert seen == {"api_key": "test-key-value", "base_url": "https://x.invalid/"}
@@ -244,10 +245,42 @@ def test_build_default_client_reads_settings_at_call_time(monkeypatch):
 def test_build_default_client_without_key_is_a_configuration_error(monkeypatch):
     monkeypatch.setattr(adapter, "load_openai_bindings",
                         lambda **kw: pytest.fail("must not load SDK"))
+    monkeypatch.setattr(adapter.settings, "llm_model", "configured-model", raising=False)
     # conftest already blanked the key for this test.
     with pytest.raises(ModelConfigurationError) as info:
         adapter.build_default_client()
     assert info.value.reason == "missing_api_key"
+
+
+def test_build_default_client_without_model_is_a_configuration_error(monkeypatch):
+    monkeypatch.setattr(adapter, "load_openai_bindings",
+                        lambda **kw: pytest.fail("must not load SDK"))
+    monkeypatch.setattr(adapter.settings, "llm_api_key", Secret("test-key-value"), raising=False)
+    monkeypatch.setattr(adapter.settings, "llm_model", None, raising=False)
+    with pytest.raises(ModelConfigurationError) as info:
+        adapter.build_default_client()
+    assert info.value.reason == "missing_model"
+
+
+@pytest.mark.parametrize("env,url,allow", [
+    ("production", "http://localhost:8000/v1", False),
+    ("production", "http://localhost:8000/v1", True),
+    ("development", "http://example.com/v1", True),
+    ("development", "http://localhost:8000/v1", False),
+])
+def test_build_default_client_rejects_insecure_endpoint(monkeypatch, env, url, allow):
+    from app.config import Environment
+    monkeypatch.setattr(adapter, "load_openai_bindings",
+                        lambda **kw: pytest.fail("must not load SDK"))
+    monkeypatch.setattr(adapter.settings, "env", Environment(env), raising=False)
+    monkeypatch.setattr(adapter.settings, "llm_base_url", url, raising=False)
+    monkeypatch.setattr(adapter.settings, "allow_local_llm_http", allow, raising=False)
+    monkeypatch.setattr(adapter.settings, "llm_api_key", Secret("test-key-value"), raising=False)
+    monkeypatch.setattr(adapter.settings, "llm_model", "configured-model", raising=False)
+    with pytest.raises(ModelConfigurationError) as info:
+        adapter.build_default_client()
+    assert info.value.reason == "insecure_endpoint"
+    assert info.value.__cause__ is None
 
 
 # ------------------------- inbound response translation -------------------

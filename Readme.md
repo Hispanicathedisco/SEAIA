@@ -1,121 +1,116 @@
-\# SEAIA — Security Endpoint AI Agent
+# SEAIA: Security Endpoint AI Agent
 
+SEAIA is an AI-assisted endpoint incident investigation tool. It ingests structured Windows telemetry (such as Sysmon or Event Log data), applies deterministic detection rules to identify suspicious behavior, and uses an LLM to investigate and explain the findings. It is read-only: it has no remediation actions.
 
+## Architecture
 
-SEAIA is an AI-assisted endpoint incident investigation tool. It ingests structured Windows telemetry (such as Sysmon or Event Log data), applies deterministic detection rules to identify suspicious behavior, and uses an LLM to autonomously investigate and explain the findings.
+- **Web UI**: FastAPI serving HTML/CSS with Basic Auth.
+- **Storage**: SQLite database for telemetry, incidents, tool-call audits, and AI assessments.
+- **Detection engine**: deterministic Python rules (R1: Encoded PowerShell; R2: Suspicious Process + Network).
+- **Agent orchestrator**: talks to an OpenAI-compatible endpoint through a provider-neutral client. Gemini's endpoint is the intended initial provider; no provider or model is claimed to work until it has been tested.
+- **Tools**: three read-only tools the model can call to gather more evidence.
 
+---
 
+## Setup guide (Windows / PowerShell)
 
-\## Architecture
+Prerequisites: Python 3.10+, and (for `direct` TLS) OpenSSL, which usually ships with Git for Windows.
 
-\- \*\*Web UI\*\*: FastAPI serving HTML/CSS over HTTPS with Basic Auth.
-
-\- \*\*Storage\*\*: SQLite database for telemetry, incidents, tool-call audits, and AI assessments.
-
-\- \*\*Detection Engine\*\*: Deterministic Python rules (R1: Encoded PowerShell; R2: Suspicious Process + Network).
-
-\- \*\*Agent Orchestrator\*\*: Supports OpenAI-compatible APIs (Gemini, OpenAI, DeepSeek, OpenRouter).
-
-\- \*\*Tools\*\*: Read-only SQL queries that the AI can trigger to gather more evidence.
-
-
-
-\---
-
-
-
-\## Setup Guide (Windows / PowerShell)
-
-
-
-\*\*Prerequisites:\*\*
-
-\- Python 3.10+ installed.
-
-\- OpenSSL installed (usually comes with Git for Windows).
-
-\- An API key for an LLM provider (Gemini is recommended, but ChatGPT or OpenRouter free tiers also work).
-
-
-
-\### 1. Create the Environment
-
-Open PowerShell, navigate to the project folder, and run:
-
-
-
-\# Create the virtual environment
-
+```powershell
 python -m venv .venv
-
-
-
-\# Activate it
-
-.\\.venv\\Scripts\\Activate.ps1
-
-
-
-\# Install dependencies
-
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+Copy-Item .env.example .env
+```
 
+`requirements.txt` is **not yet a lock** (see "Dependency inputs and locks"); this install is not reproducible until the hashed locks exist.
 
+Edit `.env` in a text editor. The example sets `SEAIA_ENV=development` and `SEAIA_TLS_MODE=disabled`, so it serves plain HTTP on `127.0.0.1` and is for local development only. For HTTPS served by SEAIA itself, create a certificate, set `SEAIA_TLS_MODE=direct`, and run:
 
-\# Configure the Environment Variables (powershell)
-
-cp .env.example .env
-
-
-
-Note: Open .env in a text editior (like Notepad) and add your API key. 
-
-&#x20;     The code defaults to Gemini. If you are using a different provider, 
-
-&#x20;     update the GEMINI\_BASE\_URL and GEMINI\_MODEL variables to match your 
-
-&#x20;     provider's API. 
-
-
-
-\# Generate SSL Certificate (for HTTTPS) 
-
+```powershell
 mkdir certs
-
-openssl req -x509 -newkey rsa:2048 -nodes - keyout certs/keys.pem -out certs/cert.pem -days 365 -subj "/CN=localhost"
-
-
-
-\# powershell
-
+openssl req -x509 -newkey rsa:2048 -nodes -keyout certs/key.pem -out certs/cert.pem -days 365 -subj "/CN=localhost"
 python run.py
+```
 
+Then open the printed address, log in with the credentials from your `.env`, paste `sample_telemetry.json` into **Upload telemetry**, import it, open an incident, and use **Run agent investigation**. Investigation needs `LLM_API_KEY` and `LLM_MODEL`; there is no default model.
 
+---
 
-Note: The application will start at https://127.0.0.1:8443
+## Configuration
 
+All settings come from environment variables. `app.config` reads **only the process environment** and never reads a file. `run.py` is the only place that loads `.env`: it loads just a file named `.env` (never `.env.example`), a regular file of at most 64 KiB, accepts only the documented `SEAIA_*`, `LLM_*` and temporary `GEMINI_*` names, never overrides a variable that is already set, and never prints values. A malformed or out-of-range value stops startup with a message that names the variable and never shows its value; malformed values never fall back to defaults.
 
+Running Uvicorn directly (`uvicorn app.main:app`) does **not** load `.env`. For direct Uvicorn or a Windows service, set the variables in the OS or service environment, or use Uvicorn's explicit `--env-file` option.
 
-\### 2. Usage
+### Environment mode
 
+`SEAIA_ENV` is exactly `development`, `test` or `production` (lowercase). **Unset means production.** A blank, wrong-case or unknown value is an error.
 
+### Credentials
 
-1\. Open your browser and navigate to https://127.0.0.1:8443
+- No unauthenticated operation exists. A blank or whitespace-only password, control characters, or more than 256 characters are rejected in every mode.
+- **Production** requires an explicitly configured `SEAIA_USER` (default or placeholder names such as `seaia`, `admin` and `root` are refused) and an explicit `SEAIA_PASS` of 12 to 256 printable characters, with no leading or trailing whitespace and not a default or placeholder.
+- **Development and test** may use the documented `seaia` / `change-me-please` pair, only because the mode is explicitly development or test; a warning is logged.
+- Authentication compares UTF-8 bytes with `secrets.compare_digest`, evaluates both comparisons before combining them, bounds the supplied credentials, and handles non-ASCII input. HTTP Basic behavior is unchanged.
+- `SEAIA_PASS` and `LLM_API_KEY` are held in a redacted wrapper so they do not appear in `str`, `repr`, logs or errors. This guards against **accidental disclosure only**; it is not encryption and the values remain in process memory.
 
-2\. Accent the self signed certificate warning (click "Advanced" then "Proceed")
+### Variables and ranges
 
-3\. Log in using the credentials defined in your .env file (default is seaia / change-me-please) 
+| Variable | Meaning | Rule |
+|---|---|---|
+| `SEAIA_USER`, `SEAIA_PASS` | Basic Auth login | see above |
+| `SEAIA_DB_PATH` | SQLite file | non-blank, no NUL, at most 1,024 chars |
+| `SEAIA_MAX_BODY_BYTES` | request size limit | 1,024 to 16,777,216 |
+| `SEAIA_MAX_TOOL_CALLS` | tool calls per investigation | 1 to 32 |
+| `SEAIA_RATE_LIMIT_PER_MINUTE` | per-IP requests | 1 to 1,000 |
+| `SEAIA_HOST`, `SEAIA_PORT` | listener | IP literal or hostname; port 1 to 65,535 |
+| `SEAIA_TLS_MODE`, `SEAIA_SSL_CERT`, `SEAIA_SSL_KEY` | TLS | see below |
+| `LLM_API_KEY` | provider key | at most 512 chars, no control characters; blank means unset |
+| `LLM_MODEL` | model name | 1 to 128 of `A-Z a-z 0-9 . _ : / -`; blank means unset; no default |
+| `LLM_BASE_URL` | provider endpoint | http(s) URL, at most 2,048 chars, no credentials, query or fragment |
+| `LLM_TIMEOUT_SECONDS` | per-request timeout | decimal 1 to 300 |
+| `SEAIA_ALLOW_LOCAL_LLM_HTTP` | allow http to a loopback model | `true` or `false` |
 
-4\. Click **Upload telemetry** and paste the contents of sample\_telemetry.json. (Phase 3 will introduce setting up Sysmon to provide real telemetry inputs)
+Integers accept ASCII digits only. An explicitly blank numeric, mode, URL, host, path or boolean value is invalid.
 
-5\. Click **import**. You will see three incidents generated by the detection rules. 
+### Model endpoint transport
 
-6\. Click on an incident, then click **Run agent investigation** to see the AI's analysis. 
+Production requires an HTTPS `LLM_BASE_URL`. In development and test, plain HTTP is allowed only for a loopback hostname **and** `SEAIA_ALLOW_LOCAL_LLM_HTTP=true`; non-loopback HTTP is always rejected, and setting that flag in production is an error. The API key and model are required only when a real model client is built, so the application can start and serve without them.
 
+### Migrating from `GEMINI_*`
 
+The provider-neutral names are `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` and `LLM_TIMEOUT_SECONDS`. In development and test, legacy `GEMINI_API_KEY`, `GEMINI_BASE_URL` and `GEMINI_MODEL` still work when the neutral name is unset, with a deprecation warning that names variables only. If both are set, equal values use the neutral one with a warning and different values are rejected. In production, any `GEMINI_*` provider variable is rejected. There is no failover and only one key.
 
+### TLS modes (`SEAIA_TLS_MODE`: `direct`, `proxy`, `disabled`)
 
+| Mode | Production | Development | Test |
+|---|---|---|---|
+| `direct` | cert and key must be readable regular files; `run.py` passes them to Uvicorn | same | accepted, no server started |
+| `proxy` | `SEAIA_HOST` must be loopback; plain HTTP locally, an approved reverse proxy terminates TLS | same | accepted |
+| `disabled` | **rejected** | allowed; logged as development-only HTTP | accepted |
 
+A loopback host never implies `proxy`; the mode is always explicit. When unset the mode is `direct`.
+
+### Deployment validation
+
+`app.main` calls `validate_for_serving` before it initializes the database or builds the FastAPI app. It checks credentials, the TLS mode, host and files, and the model endpoint transport. `run.py` validates once more and exits with code 2 on any configuration problem.
+
+---
+
+## Dependency inputs and locks
+
+Dependencies are managed with pip-tools: `requirements.in` (runtime only) and `requirements-dev.in` (test and lock tooling, constrained by `requirements.txt`). The runtime input uses plain `uvicorn`, not `uvicorn[standard]`.
+
+**The reproducible-lock requirement is INCOMPLETE.** `requirements.txt` in this repository is unpinned and unhashed; it is not a lock and must not be treated as one. `requirements-dev.txt` does not exist. Real hashed locks must be generated in the authorized Windows VM with the deployment Python version:
+
+```powershell
+pip-compile --generate-hashes --strip-extras requirements.in -o requirements.txt
+pip-compile --generate-hashes --strip-extras requirements-dev.in -o requirements-dev.txt
+pip install --require-hashes -r requirements.txt -r requirements-dev.txt
+```
+
+Until then `tests/test_dependency_locks.py` reports the lock gate as skipped with a "REQUIRED GATE" reason instead of passing it.
 
 ---
 
@@ -144,18 +139,15 @@ test injects a scripted fake client from `tests/scripted_client.py`. Each
 database test uses an isolated temporary SQLite file, never your real
 `seaia.db`.
 
-One accuracy caveat: `app/config.py` still calls `load_dotenv()` when it is
-imported, so a `.env` file, if you have one, may be read into the process
-before any fixture runs. The fixtures neutralize the values during each test
-but cannot undo that read. The configuration rewrite in a later task fixes
-this.
+Configuration isolation: `app.config` never reads a `.env` file, and
+`conftest.py` removes every `SEAIA_*`, `LLM_*`, `GEMINI_*` and provider-key
+variable from the pytest process, then sets `SEAIA_ENV=test`, before any
+application module is imported. Subprocess tests get an explicitly sanitized
+environment.
 
 The real OpenAI SDK contract test (`test_real_sdk_binding_contract`) is skipped
 until the `openai` package is installed. Running it with the SDK installed is a
 **required gate before any live provider testing**.
-
-The model request timeout is set with `LLM_TIMEOUT_SECONDS` (default `30`,
-allowed range 1 to 300 seconds; an invalid non-empty value stops startup).
 
 If your environment already has the runtime dependencies installed, run the
 suite from the `SEAIA/` project root with:
@@ -164,19 +156,8 @@ suite from the `SEAIA/` project root with:
 python -m pytest
 ```
 
-Dependency inputs are managed with pip-tools (`requirements.in` and
-`requirements-dev.in`). Compiled, pinned lock files are **not committed yet**:
-lock generation is pending because pip-tools is not available in the current
-environment and dependencies may not be installed here. Once pip-tools is
-available, generate the locks from the `.in` sources with:
-
-```
-pip-compile requirements.in -o requirements.txt
-pip-compile requirements-dev.in -o requirements-dev.txt
-```
-
-After the dev lock exists, the reproducible install becomes
-`pip install -r requirements-dev.txt`.
+Hashed dependency locks are not generated yet; see "Dependency inputs and
+locks" above.
 
 ---
 

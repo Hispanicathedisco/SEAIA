@@ -13,15 +13,21 @@ def test_documented_limits():
     assert MAX_LLM_TIMEOUT_SECONDS == 300.0
 
 
-@pytest.mark.parametrize("raw", [None, "", " ", "   ", "\t", "\n", " \t\n "])
-def test_unset_empty_or_whitespace_uses_default(raw):
-    assert parse_timeout_seconds(raw) == 30.0
+def test_unset_uses_default():
+    assert parse_timeout_seconds(None) == 30.0
+
+
+@pytest.mark.parametrize("raw", ["", " ", "   ", "\t", "\n", " \t\n "])
+def test_explicit_blank_or_whitespace_is_invalid(raw):
+    # Task 7: a blank explicit value never falls back to the default.
+    with pytest.raises(ValueError) as info:
+        parse_timeout_seconds(raw)
+    assert "LLM_TIMEOUT_SECONDS" in str(info.value)
 
 
 @pytest.mark.parametrize("raw,expected", [
     ("30", 30.0), ("1", 1.0), ("300", 300.0), ("1.0", 1.0), ("300.0", 300.0),
     ("30.5", 30.5), ("2", 2.0), ("299.99", 299.99), ("1.01", 1.01),
-    (" 45 ", 45.0), ("\t12\n", 12.0),
 ])
 def test_valid_values(raw, expected):
     value = parse_timeout_seconds(raw)
@@ -35,7 +41,7 @@ def test_valid_values(raw, expected):
     "abc", "true", "false", "30s", "1,5", "0x10", "1_0", ".5", "30.",
     "\u0663\u0660",            # non-ASCII digits
     "9" * 400,                 # converts to infinity
-    "30 seconds", "--5",
+    "30 seconds", "--5", " 45 ", "\t12\n",
 ])
 def test_invalid_values_raise(raw):
     with pytest.raises(ValueError) as info:
@@ -60,10 +66,11 @@ def test_settings_default_when_unset(run_python):
     assert r.stdout.strip() == "30.0"
 
 
-def test_settings_default_when_empty(run_python):
-    r = run_python(_PRINT, env_overrides={"LLM_TIMEOUT_SECONDS": "  "})
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "30.0"
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_settings_blank_value_fails_startup(run_python, blank):
+    r = run_python(_PRINT, env_overrides={"LLM_TIMEOUT_SECONDS": blank})
+    assert r.returncode != 0
+    assert "LLM_TIMEOUT_SECONDS" in r.stderr
 
 
 def test_settings_reads_valid_value(run_python):

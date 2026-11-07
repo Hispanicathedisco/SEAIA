@@ -11,7 +11,6 @@ Security controls in this file:
 """
 from __future__ import annotations
 import json
-import secrets
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -24,7 +23,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .config import settings
+from .auth import credentials_match
+from .config import settings, validate_for_serving
 from .db import (create_incident_if_new, get_events_by_ids, init_db,
                  insert_events, list_incidents)
 from .detection import detect
@@ -39,6 +39,10 @@ INVESTIGATION_SAVE_ERROR_TEXT = "The investigation result could not be saved."
 
 BASE_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+# Deployment validation runs BEFORE the database is touched and before the
+# application object exists, so an unsafe configuration never serves.
+validate_for_serving(settings)
 
 app = FastAPI(title="SEAIA — Security Endpoint AI Agent")
 init_db()
@@ -79,9 +83,8 @@ app.add_middleware(RateLimitMiddleware)
 
 # ------------------------- Auth -------------------------
 def require_auth(creds: HTTPBasicCredentials = Depends(security)) -> str:
-    ok_user = secrets.compare_digest(creds.username, settings.seaia_user)
-    ok_pass = secrets.compare_digest(creds.password, settings.seaia_pass)
-    if not (ok_user and ok_pass):
+    if not credentials_match(creds.username, creds.password,
+                             settings.seaia_user, settings.seaia_pass):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
@@ -172,7 +175,7 @@ def incident_detail(incident_id: int, request: Request,
 def investigate(incident_id: int, user: str = Depends(require_auth)):
     # The service persists the typed outcome and returns a fixed result. No
     # exception type, message, or traceback ever reaches this response.
-    result = run_investigation(incident_id, model=settings.gemini_model)
+    result = run_investigation(incident_id, model=settings.llm_model)
     if result is ServiceResult.NOT_FOUND:
         raise HTTPException(404, "Incident not found")
     if result is ServiceResult.UNEXPECTED_ERROR:

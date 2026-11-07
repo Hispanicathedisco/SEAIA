@@ -1,15 +1,69 @@
-# Secrets and environment
+# Secrets and local configuration (keep the committed example)
 .env
 .env.*
 !.env.example
-
-# Local SSL Certificates
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
 certs/
 
-# Python Virtual Environment and Cache
-.venv/
-__pycache__/
-*.pyc
+# SQLite databases, journals, WAL/SHM and backups
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db.bak
+*.db.backup
+*.sqlite.bak
+*.sqlite3.bak
+*.bak
 
-# Local Database
-seaia.db
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python, test, type-check and coverage caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.pytype/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.swp
+tmp/
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/

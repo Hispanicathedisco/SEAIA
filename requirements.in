@@ -1,9 +1,16 @@
-# Runtime dependency inputs (pip-tools source of truth).
-# Compile a pinned lock with:
-#   pip-compile requirements.in -o requirements.txt
-# These mirror the top-level runtime dependencies the application imports.
+# Runtime dependency inputs (pip-tools source of truth). Runtime only: test and
+# lock tooling lives in requirements-dev.in.
+#
+# requirements.txt in this repository is NOT yet a lock: it is unpinned and
+# unhashed. Real hashed locks must be generated in the authorized Windows VM
+# with the deployment Python version (never on a different OS/Python):
+#
+#   pip-compile --generate-hashes --strip-extras requirements.in -o requirements.txt
+#
+# Install a lock with:
+#   pip install --require-hashes -r requirements.txt
 fastapi>=0.110
-uvicorn[standard]>=0.29
+uvicorn>=0.29
 jinja2>=3.1
 pydantic>=2.6
 python-multipart>=0.0.9

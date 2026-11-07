@@ -28,15 +28,15 @@ Credentials:
   * An autouse fixture clears the model API key from ``settings`` and from the
     environment for each test and makes ``app.agent._default_client`` fail
     loudly, so a test that forgets to inject a client cannot build a real one.
-  * Accuracy note: ``app/config.py`` still calls ``load_dotenv()`` when it is
-    imported, so a developer's ``.env`` (if one exists) may already have been
-    read before any fixture runs. The fixture neutralizes the values for the
-    duration of each test; it cannot undo that read. Task 7 fixes config
-    loading.
+  * ``app.config`` never reads a ``.env`` file (only ``run.py`` does). The
+    process environment is scrubbed at the very top of this module, BEFORE any
+    app import, so the settings built at import time can never see a
+    developer's SEAIA_*, LLM_*, GEMINI_* or provider-key variables.
 """
 from __future__ import annotations
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -44,10 +44,32 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
-import pytest
+_SCRUB_PREFIXES = ("SEAIA_", "LLM_", "GEMINI_")
+_SCRUB_SUFFIX = re.compile(r"(API_KEY|APIKEY|_TOKEN|_SECRET)$", re.IGNORECASE)
 
-from app import db as db_module
-from app.config import settings
+
+def _is_scrubbed_name(name: str) -> bool:
+    upper = name.upper()
+    return upper.startswith(_SCRUB_PREFIXES) or bool(_SCRUB_SUFFIX.search(upper))
+
+
+def _scrub_environment(environ=None) -> None:
+    """Remove developer configuration/credentials, then fix a test baseline."""
+    environ = os.environ if environ is None else environ
+    for name in [n for n in environ if _is_scrubbed_name(n)]:
+        del environ[name]
+    environ["SEAIA_ENV"] = "test"
+    environ["SEAIA_TLS_MODE"] = "disabled"
+    environ["SEAIA_HOST"] = "127.0.0.1"
+
+
+# Must run before any ``app`` import below.
+_scrub_environment()
+
+import pytest  # noqa: E402
+
+from app import db as db_module  # noqa: E402
+from app.config import Secret, settings  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent
 
@@ -97,7 +119,7 @@ def _block_network(monkeypatch):
 def _no_model_credentials(monkeypatch):
     import app.agent as agent_module
 
-    monkeypatch.setattr(settings, "gemini_api_key", "", raising=False)
+    monkeypatch.setattr(settings, "llm_api_key", Secret(""), raising=False)
     for var in CREDENTIAL_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
 
@@ -145,14 +167,16 @@ def run_python():
     """Run ``python -c code`` in a fresh interpreter rooted at the repo.
 
     The child network guard (``CHILD_NETWORK_GUARD``) is prepended to ``code``
-    so it runs before the test code and before any app import. Model
-    credential variables are removed from the child environment. The child
-    may still import ``app.config`` (which calls ``load_dotenv``), so a real
-    ``.env`` could be read by the child; nothing uses or prints it.
+    so it runs before the test code and before any app import. The child gets
+    an explicitly sanitized environment (no SEAIA_*/LLM_*/GEMINI_*/provider
+    keys) with ``SEAIA_ENV=test``; tests add what they need via
+    ``env_overrides``. ``app.config`` never reads ``.env``.
     """
     def _run(code: str, *, env_overrides=None, env_remove=()):
         env = {k: v for k, v in os.environ.items()
-               if k not in CREDENTIAL_ENV_VARS and k not in env_remove}
+               if not _is_scrubbed_name(k) and k not in CREDENTIAL_ENV_VARS
+               and k not in env_remove}
+        env["SEAIA_ENV"] = "test"
         env["PYTHONPATH"] = str(REPO_ROOT)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env.update(env_overrides or {})

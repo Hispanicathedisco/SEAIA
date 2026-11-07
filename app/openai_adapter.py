@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .config import (MAX_LLM_TIMEOUT_SECONDS, MIN_LLM_TIMEOUT_SECONDS,
-                     settings)
+                     ConfigError, settings, validate_llm_endpoint)
 from .model_client import (
     MAX_TOOL_CALLS_PER_RESPONSE, ModelClientError, ModelConfigurationError,
     ModelAuthenticationError, ModelMessage, ModelProviderError,
@@ -284,13 +284,20 @@ def _wire_call_ids(wire: Dict[str, Any]) -> list:
 def build_default_client() -> OpenAICompatibleClient:
     """Build the production client from settings, at call time only.
 
-    The GEMINI_* settings names remain until the Task 7 configuration
-    migration; Gemini is the intended initial provider, but no provider or
-    model is claimed to work until it has been tested.
+    Uses the provider-neutral ``llm_*`` settings. The model and API key are
+    required only here, when a real client is constructed (a missing value
+    becomes a sanitized ``ModelConfigurationError``). The endpoint transport
+    policy is re-checked as a defense in depth. Gemini is the intended initial
+    provider, but no provider or model is claimed to work until tested.
     """
+    try:
+        validate_llm_endpoint(settings.llm_base_url, settings.env,
+                              settings.allow_local_llm_http)
+    except ConfigError:
+        raise ModelConfigurationError(reason="insecure_endpoint") from None
     return OpenAICompatibleClient(
-        model=settings.gemini_model,
+        model=settings.llm_model,
         timeout_seconds=settings.llm_timeout_seconds,
-        api_key=settings.gemini_api_key,
-        base_url=settings.gemini_base_url,
+        api_key=settings.llm_api_key.reveal(),
+        base_url=settings.llm_base_url,
     )
