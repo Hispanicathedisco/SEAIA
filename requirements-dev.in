@@ -4,7 +4,7 @@
 # runtime pin: generate requirements.txt FIRST, then compile this file in the
 # authorized Windows VM with the deployment Python version:
 #
-#   pip-compile --generate-hashes --strip-extras requirements-dev.in -o requirements-dev.txt
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements-dev.in -o requirements-dev.txt
 #
 # Install both locks with:
 #   pip install --require-hashes -r requirements.txt -r requirements-dev.txt

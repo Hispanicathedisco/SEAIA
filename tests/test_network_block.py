@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import socket
 
 import pytest
@@ -64,7 +65,14 @@ def test_dns_resolution_is_blocked(network_blocked_error):
         socket.gethostbyname_ex("example.invalid")
 
 
-def test_socketpair_still_works():
+def test_socketpair_platform_behavior(network_blocked_error):
+    # CPython implements socketpair() with loopback TCP on Windows. Blocking it
+    # there proves that the network guard also covers indirect IP networking.
+    # POSIX uses a local socket family, which must remain available to tests.
+    if os.name == "nt":
+        with pytest.raises(network_blocked_error):
+            socket.socketpair()
+        return
     a, b = socket.socketpair()
     try:
         a.sendall(b"ping")
@@ -203,14 +211,19 @@ def test_run_python_child_blocks_all_families_including_af_unix(run_python):
     # The child guard is deliberately broader than the in-process guard.
     result = run_python(
         "import socket\n"
-        "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
-        "try:\n"
-        "    s.connect('/nonexistent-guard-check')\n"
-        "except ChildNetworkBlockedError:\n"
-        "    print('BLOCKED')\n"
-        "except OSError:\n"
-        "    print('NOT BLOCKED')\n")
-    assert result.stdout.strip() == "BLOCKED", result.stderr
+        "if not hasattr(socket, 'AF_UNIX'):\n"
+        "    print('UNAVAILABLE')\n"
+        "else:\n"
+        "    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+        "    try:\n"
+        "        s.connect('/nonexistent-guard-check')\n"
+        "    except ChildNetworkBlockedError:\n"
+        "        print('BLOCKED')\n"
+        "    except OSError:\n"
+        "        print('NOT BLOCKED')\n")
+    assert result.returncode == 0, result.stderr
+    expected = "BLOCKED" if hasattr(socket, "AF_UNIX") else "UNAVAILABLE"
+    assert result.stdout.strip() == expected, result.stderr
 
 
 def test_run_python_guard_is_installed_before_test_code_and_app_imports(run_python):
@@ -227,9 +240,11 @@ def test_run_python_guard_is_installed_before_test_code_and_app_imports(run_pyth
 
 def test_run_python_child_keeps_local_ipc_and_sqlite_working(run_python):
     result = run_python(
-        "import socket, sqlite3\n"
-        "a, b = socket.socketpair()\n"
-        "a.sendall(b'ping'); assert b.recv(4) == b'ping'\n"
+        "import socket, sqlite3, sys\n"
+        "if sys.platform != 'win32':\n"
+        "    a, b = socket.socketpair()\n"
+        "    a.sendall(b'ping'); assert b.recv(4) == b'ping'\n"
+        "    a.close(); b.close()\n"
         "db = sqlite3.connect(':memory:'); db.execute('create table t(x)')\n"
         "print('OK')\n")
     assert result.returncode == 0, result.stderr

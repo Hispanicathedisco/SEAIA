@@ -106,7 +106,7 @@ Dependencies are managed with pip-tools: `requirements.in` (runtime only) and `r
 
 ```powershell
 pip-compile --generate-hashes --strip-extras requirements.in -o requirements.txt
-pip-compile --generate-hashes --strip-extras requirements-dev.in -o requirements-dev.txt
+pip-compile --generate-hashes --allow-unsafe --strip-extras requirements-dev.in -o requirements-dev.txt
 pip install --require-hashes -r requirements.txt -r requirements-dev.txt
 ```
 

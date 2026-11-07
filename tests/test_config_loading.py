@@ -477,6 +477,8 @@ def test_production_direct_requires_readable_regular_files(tmp_path):
 
 def test_direct_with_unreadable_file_is_rejected(tmp_path):
     import os
+    if os.name == "nt":
+        pytest.skip("chmod does not remove read access under Windows ACLs")
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         pytest.skip("root can read everything")
     cert, key = make_tls_files(tmp_path)

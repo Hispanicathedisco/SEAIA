@@ -139,11 +139,11 @@ def test_compile_commands_are_documented_in_inputs_and_readme():
     readme = (REPO / "Readme.md").read_text(encoding="utf-8")
     assert ("pip-compile --generate-hashes --strip-extras requirements.in "
             "-o requirements.txt") in runtime
-    assert ("pip-compile --generate-hashes --strip-extras requirements-dev.in "
+    assert ("pip-compile --generate-hashes --allow-unsafe --strip-extras requirements-dev.in "
             "-o requirements-dev.txt") in dev
     assert "pip install --require-hashes" in runtime and "--require-hashes" in dev
     for command in ("pip-compile --generate-hashes --strip-extras requirements.in",
-                    "pip-compile --generate-hashes --strip-extras requirements-dev.in",
+                    "pip-compile --generate-hashes --allow-unsafe --strip-extras requirements-dev.in",
                     "pip install --require-hashes -r requirements.txt -r requirements-dev.txt"):
         assert command in readme
 
