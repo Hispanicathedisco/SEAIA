@@ -1,12 +1,17 @@
-"""Gemini tool-calling orchestrator."""
+"""Provider-independent tool-calling orchestrator.
+
+The loop talks only to the ``ModelClient`` protocol (``model_client.py``). No
+provider SDK is imported here, and no client is constructed at import time:
+callers inject a client, and the default production client is built lazily.
+"""
 from __future__ import annotations
 import json
-from typing import Any, Dict, List
-
-from openai import OpenAI
+from typing import Any, Dict, List, Optional
 
 from .config import settings
 from .db import log_tool_call
+from .model_client import (ModelClient, ModelMessage, ModelResponse,
+                           ToolSpec)
 from .tools import TOOL_IMPLS
 
 SYSTEM_PROMPT = """You are SEAIA, a Security Endpoint AI Agent.
@@ -45,72 +50,78 @@ Final report MUST be valid JSON matching this schema:
 }
 """
 
-TOOLS_SCHEMA = [
-    {
-        "type": "function",
-        "function": {
-            "name": "get_process_context",
-            "description": "Return process name, parent, command line, user, "
-                           "and timestamp for a given host + pid.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "host": {"type": "string"},
-                    "pid": {"type": "integer", "minimum": 0},
-                },
-                "required": ["host", "pid"],
-                "additionalProperties": False,
+# Exactly the three read-only tools, in provider-neutral form. The schema
+# content is unchanged from the pre-Task-3 TOOLS_SCHEMA.
+TOOL_SPECS = (
+    ToolSpec(
+        name="get_process_context",
+        description="Return process name, parent, command line, user, "
+                    "and timestamp for a given host + pid.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "host": {"type": "string"},
+                "pid": {"type": "integer", "minimum": 0},
             },
+            "required": ["host", "pid"],
+            "additionalProperties": False,
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_related_events",
-            "description": "Return telemetry events on host between "
-                           "start_time and end_time, optionally filtered by "
-                           "event_ids.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "host": {"type": "string"},
-                    "start_time": {"type": "string", "format": "date-time"},
-                    "end_time": {"type": "string", "format": "date-time"},
-                    "event_ids": {"type": "array", "items": {"type": "integer"}},
-                },
-                "required": ["host", "start_time", "end_time"],
-                "additionalProperties": False,
+    ),
+    ToolSpec(
+        name="get_related_events",
+        description="Return telemetry events on host between "
+                    "start_time and end_time, optionally filtered by "
+                    "event_ids.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "host": {"type": "string"},
+                "start_time": {"type": "string", "format": "date-time"},
+                "end_time": {"type": "string", "format": "date-time"},
+                "event_ids": {"type": "array", "items": {"type": "integer"}},
             },
+            "required": ["host", "start_time", "end_time"],
+            "additionalProperties": False,
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_network_connections",
-            "description": "Return outbound network records for host + pid "
-                           "within +/- time_window_minutes.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "host": {"type": "string"},
-                    "pid": {"type": "integer", "minimum": 0},
-                    "time_window_minutes": {"type": "integer",
-                                             "minimum": 1, "maximum": 1440},
-                },
-                "required": ["host", "pid"],
-                "additionalProperties": False,
+    ),
+    ToolSpec(
+        name="get_network_connections",
+        description="Return outbound network records for host + pid "
+                    "within +/- time_window_minutes.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "host": {"type": "string"},
+                "pid": {"type": "integer", "minimum": 0},
+                "time_window_minutes": {"type": "integer",
+                                         "minimum": 1, "maximum": 1440},
             },
+            "required": ["host", "pid"],
+            "additionalProperties": False,
         },
-    },
-]
+    ),
+)
 
-def _client() -> OpenAI:
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is not set")
-    return OpenAI(
-        api_key=settings.gemini_api_key,
-        base_url=settings.gemini_base_url,
-    )
+
+def _default_client() -> ModelClient:
+    """Build the production client lazily (reads settings at call time).
+
+    The adapter module is imported here, not at module import, so importing
+    ``app.agent`` never touches provider code. Tests always inject a client.
+    """
+    from .openai_adapter import build_default_client
+    return build_default_client()
+
+
+def _assistant_message(resp: ModelResponse) -> ModelMessage:
+    """Turn a response into an assistant history message.
+
+    This is the ONLY place ``.state`` is touched, and it only moves the opaque
+    reference. Core logic must never reveal, inspect, log, persist, compare or
+    render provider state.
+    """
+    return ModelMessage(role="assistant", content=resp.text,
+                        tool_calls=resp.tool_calls, state=resp.state)
 
 def _dispatch(incident_id: int, name: str, raw_args: str) -> Any:
     if name not in TOOL_IMPLS:
@@ -135,9 +146,15 @@ def _dispatch(incident_id: int, name: str, raw_args: str) -> Any:
     return result
 
 def investigate(incident: Dict[str, Any],
-                initial_events: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Run the tool-calling loop and return the structured report."""
-    client = _client()
+                initial_events: List[Dict[str, Any]], *,
+                client: Optional[ModelClient] = None) -> Dict[str, Any]:
+    """Run the tool-calling loop and return the structured report.
+
+    ``client`` is injected; when omitted (production route) the default client
+    is built lazily. Model-client failures propagate as ``ModelClientError``.
+    """
+    if client is None:
+        client = _default_client()
 
     telemetry_blob = json.dumps(initial_events, default=str)[:12000]
     user_prompt = (
@@ -149,56 +166,45 @@ def investigate(incident: Dict[str, Any],
         "JSON report."
     )
 
-    messages: List[Dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt},
+    messages: List[ModelMessage] = [
+        ModelMessage(role="system", content=SYSTEM_PROMPT),
+        ModelMessage(role="user", content=user_prompt),
     ]
 
     tool_call_count = 0
     for _ in range(settings.max_tool_calls + 1):
-        resp = client.chat.completions.create(
-            model=settings.gemini_model,
-            messages=messages,
-            tools=TOOLS_SCHEMA,
-            tool_choice="auto",
-            temperature=0.2,
-        )
-        msg = resp.choices[0].message
-        messages.append(msg.model_dump(exclude_none=True))
+        # Pass a shallow copy so a client cannot alter our history.
+        resp = client.generate(list(messages), tools=TOOL_SPECS,
+                               temperature=0.2)
+        messages.append(_assistant_message(resp))
 
-        if not msg.tool_calls:
+        if not resp.tool_calls:
             break
 
-        for tc in msg.tool_calls:
+        for tc in resp.tool_calls:
             if tool_call_count >= settings.max_tool_calls:
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": json.dumps({"error": "tool-call budget exceeded"}),
-                })
+                messages.append(ModelMessage(
+                    role="tool",
+                    tool_call_id=tc.id,
+                    content=json.dumps({"error": "tool-call budget exceeded"}),
+                ))
                 continue
             tool_call_count += 1
-            result = _dispatch(incident["id"], tc.function.name,
-                               tc.function.arguments)
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": json.dumps(result, default=str)[:12000],
-            })
+            result = _dispatch(incident["id"], tc.name, tc.arguments)
+            messages.append(ModelMessage(
+                role="tool",
+                tool_call_id=tc.id,
+                content=json.dumps(result, default=str)[:12000],
+            ))
 
     # Ask for the final structured report.
-    messages.append({
-        "role": "user",
-        "content": ("Produce the FINAL report now as strict JSON matching the "
-                    "schema from the system prompt. Do not call any more tools."),
-    })
-    final = client.chat.completions.create(
-        model=settings.gemini_model,
-        messages=messages,
-        response_format={"type": "json_object"},
-        temperature=0.1,
-    )
-    text = final.choices[0].message.content or "{}"
+    messages.append(ModelMessage(
+        role="user",
+        content=("Produce the FINAL report now as strict JSON matching the "
+                 "schema from the system prompt. Do not call any more tools."),
+    ))
+    final = client.generate(list(messages), json_output=True, temperature=0.1)
+    text = final.text or "{}"
     try:
         return json.loads(text)
     except json.JSONDecodeError:

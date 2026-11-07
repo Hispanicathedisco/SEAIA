@@ -121,11 +121,41 @@ Note: The application will start at https://127.0.0.1:8443
 
 ## Running the offline tests
 
-The baseline test suite is offline by inspection: no test constructs the LLM
-client, reads API credentials, starts the web server, or opens your real
-`seaia.db` (each test uses an isolated temporary SQLite database). Note that
-this is enforced by how the tests are written, not by a socket-blocking
-plugin; pytest does not yet mechanically prevent network access.
+The test suite is offline, and outbound networking is mechanically blocked
+while it runs:
+
+- **In-process tests:** an automatic fixture in `conftest.py` makes any attempt
+  to open an IP connection (including loopback) or resolve a hostname fail
+  immediately with `NetworkBlockedError`. The temporary SQLite databases are
+  unaffected.
+- **Subprocess tests:** a child Python process is a separate interpreter, so
+  the in-process patch does not apply to it. Every child launched through the
+  shared `run_python` fixture installs its own guard (all socket families)
+  before the test code and before any application import. A subprocess started
+  any other way is not guarded.
+- **AF_UNIX:** local `AF_UNIX` sockets are allowed by the in-process guard, but
+  your execution environment may prohibit them (some sandboxes refuse
+  `AF_UNIX` bind). In that case the AF_UNIX test is reported as skipped with
+  the reason; a failure after the socket is set up is never turned into a skip.
+
+Tests never construct a real LLM client: a second automatic fixture clears the
+model API key and disables the default-client factory, and every investigation
+test injects a scripted fake client from `tests/scripted_client.py`. Each
+database test uses an isolated temporary SQLite file, never your real
+`seaia.db`.
+
+One accuracy caveat: `app/config.py` still calls `load_dotenv()` when it is
+imported, so a `.env` file, if you have one, may be read into the process
+before any fixture runs. The fixtures neutralize the values during each test
+but cannot undo that read. The configuration rewrite in a later task fixes
+this.
+
+The real OpenAI SDK contract test (`test_real_sdk_binding_contract`) is skipped
+until the `openai` package is installed. Running it with the SDK installed is a
+**required gate before any live provider testing**.
+
+The model request timeout is set with `LLM_TIMEOUT_SECONDS` (default `30`,
+allowed range 1 to 300 seconds; an invalid non-empty value stops startup).
 
 If your environment already has the runtime dependencies installed, run the
 suite from the `SEAIA/` project root with:
