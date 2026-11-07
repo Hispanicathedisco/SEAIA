@@ -14,18 +14,27 @@ SEAIA is an AI-assisted endpoint incident investigation tool. It ingests structu
 
 ## Setup guide (Windows / PowerShell)
 
-Prerequisites: Python 3.10+, and (for `direct` TLS) OpenSSL, which usually ships with Git for Windows.
+Prerequisites: Python 3.10+ (the reproducible Windows verification used Python
+3.13.14), and OpenSSL only when generating a local certificate for `direct`
+TLS. Git for Windows commonly includes OpenSSL, but verify it with
+`openssl version` rather than assuming it is installed.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-`requirements.txt` is **not yet a lock** (see "Dependency inputs and locks"); this install is not reproducible until the hashed locks exist.
+If PowerShell blocks activation, either allow it for that PowerShell process
+with `Set-ExecutionPolicy -Scope Process Bypass`, or call
+`.\.venv\Scripts\python.exe` directly. Do not weaken the machine-wide policy.
 
-Edit `.env` in a text editor. The example sets `SEAIA_ENV=development` and `SEAIA_TLS_MODE=disabled`, so it serves plain HTTP on `127.0.0.1` and is for local development only. For HTTPS served by SEAIA itself, create a certificate, set `SEAIA_TLS_MODE=direct`, and run:
+Edit `.env` in a text editor. The example sets `SEAIA_ENV=development` and
+`SEAIA_TLS_MODE=disabled`, so it serves plain HTTP on `127.0.0.1`. That is a
+local-development fallback only, never a production deployment. For a local
+lab demonstration with HTTPS served by SEAIA itself, create a self-signed
+certificate, set `SEAIA_TLS_MODE=direct`, and run:
 
 ```powershell
 mkdir certs
@@ -34,6 +43,18 @@ python run.py
 ```
 
 Then open the printed address, log in with the credentials from your `.env`, paste `sample_telemetry.json` into **Upload telemetry**, import it, open an incident, and use **Run agent investigation**. Investigation needs `LLM_API_KEY` and `LLM_MODEL`; there is no default model.
+
+`sample_telemetry.json` is synthetic demonstration data, not captured Sysmon
+or Event Log output. It intentionally produces three incidents (one R1 and two
+R2) so the UI and deterministic rules can be demonstrated. SEAIA currently
+accepts already-normalized JSON through the web form; it does not collect live
+Windows telemetry.
+
+The self-signed certificate above is for an authorized lab demonstration. A
+production deployment must use an institution-approved certificate or an
+approved reverse proxy, protect the private key, and set non-placeholder
+production credentials in the service environment rather than committing a
+`.env` file.
 
 ---
 
@@ -96,13 +117,51 @@ A loopback host never implies `proxy`; the mode is always explicit. When unset t
 
 `app.main` calls `validate_for_serving` before it initializes the database or builds the FastAPI app. It checks credentials, the TLS mode, host and files, and the model endpoint transport. `run.py` validates once more and exits with code 2 on any configuration problem.
 
+### Authorized Windows VM deployment checklist
+
+The following are deployment recommendations, not controls implemented by the
+Python application:
+
+1. Take a VM snapshot and a stopped-service copy of the SQLite database before
+   upgrading. Record the tested commit and Python version.
+2. Use a dedicated, non-administrator Windows service account. Grant it read
+   access to the application and certificate, and write access only to the
+   database/log locations it needs.
+3. Install from `requirements.txt` with `--require-hashes`. Do not install test
+   tooling on the production service unless the VM is the authorized test
+   target.
+4. Put production credentials and the LLM key in the service environment or an
+   approved secret store. Restrict ACLs; never commit `.env`.
+5. Prefer `SEAIA_TLS_MODE=proxy` with SEAIA bound to loopback behind an
+   institution-approved reverse proxy. If using `direct`, use an approved
+   certificate and protect its private key. Never expose `disabled` mode.
+6. Restrict the Windows and Proxmox firewalls to the required management/UI
+   paths and the selected HTTPS LLM endpoint. The Kali VM must target only the
+   authorized lab VM and test window.
+7. Start SEAIA, verify `/healthz`, authenticate, import only synthetic test
+   telemetry first, and review server logs without recording secrets.
+8. Run the offline suite and the planned controlled red-team cases. Restore the
+   VM snapshot/database backup if validation fails; do not hand-edit migration
+   tables.
+
 ---
 
 ## Dependency inputs and locks
 
 Dependencies are managed with pip-tools: `requirements.in` (runtime only) and `requirements-dev.in` (test and lock tooling, constrained by `requirements.txt`). The runtime input uses plain `uvicorn`, not `uvicorn[standard]`.
 
-**The reproducible-lock requirement is INCOMPLETE.** `requirements.txt` in this repository is unpinned and unhashed; it is not a lock and must not be treated as one. `requirements-dev.txt` does not exist. Real hashed locks must be generated in the authorized Windows VM with the deployment Python version:
+`requirements.txt` and `requirements-dev.txt` are pinned, SHA-256-hashed locks
+generated and installed successfully on the authorized Windows VM with Python
+3.13.14. Install runtime dependencies with the first lock; install the second
+as well only for development and tests:
+
+```powershell
+python -m pip install --require-hashes -r requirements.txt
+python -m pip install --require-hashes -r requirements-dev.txt
+```
+
+When intentionally updating dependencies, regenerate both locks on the
+authorized Windows VM with the deployment Python version:
 
 ```powershell
 pip-compile --generate-hashes --strip-extras requirements.in -o requirements.txt
@@ -110,7 +169,10 @@ pip-compile --generate-hashes --allow-unsafe --strip-extras requirements-dev.in 
 pip install --require-hashes -r requirements.txt -r requirements-dev.txt
 ```
 
-Until then `tests/test_dependency_locks.py` reports the lock gate as skipped with a "REQUIRED GATE" reason instead of passing it.
+`tests/test_dependency_locks.py` verifies exact pins, hashes, runtime/dev
+separation, and coverage of the input files. The Windows lock and installation
+gate passed on November 7, 2026. Lock regeneration may select newer versions,
+so it requires review and the full offline suite before commit.
 
 ---
 
@@ -145,9 +207,11 @@ variable from the pytest process, then sets `SEAIA_ENV=test`, before any
 application module is imported. Subprocess tests get an explicitly sanitized
 environment.
 
-The real OpenAI SDK contract test (`test_real_sdk_binding_contract`) is skipped
-until the `openai` package is installed. Running it with the SDK installed is a
-**required gate before any live provider testing**.
+The real OpenAI SDK constructor/binding contract test
+(`test_real_sdk_binding_contract`) passed offline on the authorized Windows VM
+with the locked SDK. This proves SEAIA binds to the installed SDK interface; it
+does **not** prove that any live provider, model name, quota, authentication
+scheme, or tool-calling dialect works.
 
 If your environment already has the runtime dependencies installed, run the
 suite from the `SEAIA/` project root with:
@@ -156,8 +220,60 @@ suite from the `SEAIA/` project root with:
 python -m pytest
 ```
 
-Hashed dependency locks are not generated yet; see "Dependency inputs and
-locks" above.
+On November 7, 2026, the complete suite passed on the authorized Windows VM:
+1,576 passed and 63 justified platform/ZIP skips. The same revision passed on
+macOS with 1,637 passed and two environment skips. The larger Windows skip
+count came from Git-hygiene checks in a downloaded ZIP (which has no `.git`
+metadata) and unavailable Unix filesystem/socket behavior; all 79 Git-hygiene
+and lock tests passed in the actual local Git checkout.
+
+---
+
+## Provider compatibility status
+
+SEAIA has one provider-neutral client path using the OpenAI-compatible chat
+completions/tool-calling shape. The locked OpenAI SDK binding and all adapter
+translations are tested offline with controlled responses. **No live Gemini,
+OpenAI, DeepSeek, OpenRouter, or other provider/model combination has been
+validated yet.** Gemini's OpenAI-compatible endpoint is only the initial
+intended test target, not a compatibility claim.
+
+There is currently one configured endpoint, API key, and model. SEAIA does not
+rotate keys, retry providers, or fail over between providers. A future failover
+design must start a fresh provider conversation and must never transfer opaque
+provider state between vendors.
+
+---
+
+## Current limitations and security boundary
+
+- SEAIA is an investigation aid, not antivirus or EDR. It performs no
+  quarantine, blocking, process termination, command execution, or autonomous
+  remediation.
+- Input is manually pasted normalized JSON. There is no Sysmon/Event Log
+  collector, continuous ingestion service, packet capture, or PCAP analysis.
+- Detection is limited to two narrow deterministic rules. R1 recognizes an
+  encoded-command flag on PowerShell; R2 correlates a fixed suspicious-process
+  list with a destination IP on the same host and PID. These rules can miss
+  attacks and can produce false positives.
+- The three model tools issue bounded, parameterized, read-only SQLite queries.
+  Evidence citations must have been shown during the investigation, but tool
+  authorization is not yet anchored to the incident's host; incident-scoped
+  authorization is later hardening work.
+- HTTP Basic Auth provides one configured credential pair, not users, roles,
+  MFA, sessions, or account lockout. The per-IP rate limiter is in memory and
+  per process; it is not a distributed control and proxy client-IP handling has
+  not been hardened.
+- The request-size middleware relies on `Content-Length`; it is not a complete
+  streaming/chunked-body limit. Deploy behind an approved proxy with its own
+  request-size and rate controls.
+- SQLite is intended for the single-instance lab MVP. SEAIA does not create
+  automatic backups. Stop the service before copying/restoring its database.
+- Model output and telemetry are untrusted. Schema, citation, size, and HTML
+  rendering controls reduce risk but do not make the system "unbreakable."
+- No live provider test or controlled Kali-to-Windows red-team evaluation has
+  been completed yet. Those results must be recorded separately from offline
+  unit-test evidence.
 
 ---
 
