@@ -1,11 +1,33 @@
 {% extends "base.html" %}
+{% block nav_upload %} aria-current="page"{% endblock %}
 {% block content %}
-<h1>Upload telemetry</h1>
-<p>Paste JSON as a list of events, or as <code>{"events": [...]}</code>.</p>
-<form method="post" action="/upload">
-  <textarea name="payload" rows="18" cols="100" placeholder='[{"timestamp":"2026-11-10T14:02:11Z","host":"WIN11-LAB","event_id":4688,"process":"powershell.exe","pid":4412,"command_line":"powershell.exe -EncodedCommand SQBFAFgA"}]'></textarea><br>
-  <small class="hint">Request body is limited to 2 MB and passed to Pydantic before
-    any database write.</small><br><br>
-  <button type="submit">Import</button>
+<header class="page-header">
+  <h1>Upload Telemetry</h1>
+  <p class="page-lead">Paste structured Windows telemetry as JSON. Events are validated on the
+    server before anything is stored, then the detection rules run on the imported events.</p>
+</header>
+
+<section class="card" aria-labelledby="shapes-heading">
+  <h2 id="shapes-heading">Accepted JSON shapes</h2>
+  <p>Either a list of events:</p>
+  <pre class="code-sample"><code>[ {"timestamp": "...", "host": "...", "event_id": 4688, ... } ]</code></pre>
+  <p>or an object with an <code>events</code> list:</p>
+  <pre class="code-sample"><code>{"events": [ {"timestamp": "...", "host": "...", "event_id": 4688, ... } ]}</code></pre>
+  <p class="field-help">See <code>sample_telemetry.json</code> in the repository for a complete example.
+    The default request limit is 2 MiB; deployments may configure a different limit.</p>
+</section>
+
+<form class="card" method="post" action="/upload">
+  <div class="notice notice-warning" id="payload-warning" role="note">
+    <strong>Do not upload secrets.</strong> Remove passwords, credentials, API keys, tokens and
+    any unrelated sensitive data before importing.
+  </div>
+  <label class="field-label" for="payload">Telemetry JSON</label>
+  <textarea id="payload" name="payload" rows="18" spellcheck="false" autocomplete="off"
+            aria-describedby="payload-warning"
+            placeholder='[{"timestamp":"2026-11-10T14:02:11Z","host":"WIN11-LAB","event_id":4688,"process":"powershell.exe","pid":4412,"command_line":"powershell.exe -EncodedCommand SQBFAFgA"}]'></textarea>
+  <div class="form-actions">
+    <button type="submit" class="button button-primary">Import Telemetry</button>
+  </div>
 </form>
 {% endblock %}

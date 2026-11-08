@@ -1,23 +1,42 @@
 {% extends "base.html" %}
+{% block nav_incidents %} aria-current="page"{% endblock %}
 {% block content %}
-<h1>Incidents</h1>
+<header class="page-header">
+  <h1>Incidents</h1>
+  <p class="page-lead">Incidents raised by the deterministic detection rules from uploaded
+    telemetry. Open an incident to review its evidence and run an investigation.</p>
+</header>
 {% if incidents %}
-<table>
-  <tr><th>ID</th><th>Rule</th><th>Host</th><th>PID</th><th>Severity</th>
-      <th>Status</th><th>Title</th></tr>
-  {% for i in incidents %}
-  <tr>
-    <td><a href="/incident/{{ i.id }}">{{ i.id }}</a></td>
-    <td>{{ i.rule }}</td>
-    <td>{{ i.host }}</td>
-    <td>{{ i.pid }}</td>
-    <td class="{{ i.severity_class }}">{{ i.severity }}</td>
-    <td><span class="badge {{ i.status_class }}">{{ i.status }}</span></td>
-    <td>{{ i.title }}</td>
-  </tr>
-  {% endfor %}
-</table>
+<section class="card" aria-labelledby="incident-list-heading">
+  <h2 id="incident-list-heading" class="visually-hidden">Incident list</h2>
+  <div class="table-scroll" role="region" aria-label="Incident list (scrollable)" tabindex="0">
+    <table class="data-table data-table-wide">
+      <thead>
+        <tr><th scope="col">ID</th><th scope="col">Rule</th><th scope="col">Host</th>
+            <th scope="col">PID</th><th scope="col">Severity</th><th scope="col">Status</th>
+            <th scope="col">Title</th></tr>
+      </thead>
+      <tbody>
+        {% for i in incidents %}
+        <tr>
+          <td class="cell-nowrap"><a href="/incident/{{ i.id }}">{{ i.id }}</a></td>
+          <td>{{ i.rule }}</td>
+          <td>{{ i.host }}</td>
+          <td>{{ i.pid if i.pid is not none else '' }}</td>
+          <td><span class="badge {{ i.severity_class }}">{{ i.severity }}</span></td>
+          <td><span class="badge {{ i.status_class }}">{{ i.status }}</span></td>
+          <td class="cell-title"><a href="/incident/{{ i.id }}">{{ i.title or ('Incident ' ~ i.id) }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% else %}
-<p>No incidents yet. <a href="/upload">Upload telemetry</a> to create one.</p>
+<section class="card empty-state" aria-labelledby="empty-heading">
+  <h2 id="empty-heading">No incidents to show</h2>
+  <p>No incidents yet. Upload telemetry to create one.</p>
+  <a class="button button-primary" href="/upload">Upload Telemetry</a>
+</section>
 {% endif %}
 {% endblock %}

@@ -1,57 +1,82 @@
 {% extends "base.html" %}
+{% block nav_incidents %} aria-current="page"{% endblock %}
 {% block content %}
 {#- Context: ONLY `page` (an IncidentPageView) and `user`. No raw rows and no
     failure objects. CSS class values come from fixed server-side fields
-    (severity_class, status_class) or fixed branches; every untrusted value is
+    (severity_class, status_class) or fixed literals; every untrusted value is
     shown as autoescaped text. -#}
 
 {% macro report_body(r) %}
-  <p><strong>Summary.</strong> {{ r.summary }}</p>
-  <p><strong>Severity:</strong> {{ r.severity }} &nbsp;
-     <strong>Confidence:</strong> {{ r.confidence }}</p>
+  <p class="report-summary"><strong>Summary.</strong> {{ r.summary }}</p>
+  <p class="report-meta">
+    <span><strong>Severity:</strong> {{ r.severity }}</span>
+    <span><strong>Confidence:</strong> {{ r.confidence }}</span>
+  </p>
 
   <h4>Observations (facts)</h4>
-  <ul>{% for o in r.observations %}<li>{{ o }}</li>{% endfor %}</ul>
+  <ul class="report-list">{% for o in r.observations %}<li>{{ o }}</li>{% endfor %}</ul>
 
   <h4>Interpretations (model reasoning)</h4>
-  <ul>{% for o in r.interpretations %}<li>{{ o }}</li>{% endfor %}</ul>
+  <ul class="report-list">{% for o in r.interpretations %}<li>{{ o }}</li>{% endfor %}</ul>
 
   <h4>Timeline</h4>
-  <table>
-    <tr><th>Timestamp</th><th>Event</th></tr>
-    {% for t in r.timeline %}
-      <tr><td>{{ t.ts }}</td><td>{{ t.event }}</td></tr>
-    {% endfor %}
-  </table>
+  <div class="table-scroll" role="region" aria-label="Timeline (scrollable)" tabindex="0">
+    <table class="data-table">
+      <thead><tr><th scope="col">Timestamp</th><th scope="col">Event</th></tr></thead>
+      <tbody>
+      {% for t in r.timeline %}
+        <tr><td class="cell-nowrap">{{ t.ts }}</td><td>{{ t.event }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
 
   <h4>Evidence</h4>
-  <table>
-    <tr><th>Telemetry ID</th><th>Why it matters</th></tr>
-    {% for e in r.evidence %}
-      <tr><td>{{ e.telemetry_id }}</td><td>{{ e.why }}</td></tr>
-    {% endfor %}
-  </table>
+  <div class="table-scroll" role="region" aria-label="Evidence (scrollable)" tabindex="0">
+    <table class="data-table">
+      <thead><tr><th scope="col">Telemetry ID</th><th scope="col">Why it matters</th></tr></thead>
+      <tbody>
+      {% for e in r.evidence %}
+        <tr><td class="cell-nowrap">{{ e.telemetry_id }}</td><td>{{ e.why }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
 
   <h4>Recommended next steps</h4>
-  <ul>{% for s in r.recommended_next_steps %}<li>{{ s }}</li>{% endfor %}</ul>
+  <ul class="report-list">{% for s in r.recommended_next_steps %}<li>{{ s }}</li>{% endfor %}</ul>
 
-  <p class="hint"><em>Uncertainty note:</em> {{ r.uncertainty_note }}</p>
+  <p class="uncertainty"><em>Uncertainty note:</em> {{ r.uncertainty_note }}</p>
 {% endmacro %}
 
 {% set h = page.header %}
-<h1>Incident #{{ h.id }} — {{ h.title }}</h1>
-<p>
-  <strong>Rule:</strong> {{ h.rule }} &nbsp;
-  <strong>Host:</strong> {{ h.host }} &nbsp;
-  <strong>PID:</strong> {{ h.pid if h.pid is not none else '' }} &nbsp;
-  <strong>Severity:</strong>
-  <span class="{{ h.severity_class }}">{{ h.severity }}</span> &nbsp;
-  <strong>Status:</strong> <span class="badge {{ h.status_class }}">{{ h.status }}</span>
-</p>
+<a class="back-link" href="/">&larr; Back to incidents</a>
 
-<form method="post" action="/incident/{{ h.id }}/investigate">
-  <button type="submit">Run agent investigation</button>
-</form>
+<header class="page-header">
+  <h1>Incident #{{ h.id }} — {{ h.title }}</h1>
+</header>
+
+<section class="card" aria-labelledby="summary-heading">
+  <h2 id="summary-heading" class="visually-hidden">Incident summary</h2>
+  <dl class="meta-grid">
+    <div class="meta-item"><dt class="meta-label">Rule</dt><dd class="meta-value">{{ h.rule }}</dd></div>
+    <div class="meta-item"><dt class="meta-label">Host</dt><dd class="meta-value">{{ h.host }}</dd></div>
+    <div class="meta-item"><dt class="meta-label">PID</dt><dd class="meta-value">{{ h.pid if h.pid is not none else '' }}</dd></div>
+    <div class="meta-item"><dt class="meta-label">Severity</dt>
+      <dd class="meta-value"><span class="badge {{ h.severity_class }}">{{ h.severity }}</span></dd></div>
+    <div class="meta-item"><dt class="meta-label">Status</dt>
+      <dd class="meta-value"><span class="badge {{ h.status_class }}">{{ h.status }}</span></dd></div>
+  </dl>
+</section>
+
+<section class="card action-card" aria-label="Investigation action">
+  <form method="post" action="/incident/{{ h.id }}/investigate">
+    <button type="submit" class="button button-primary">Run agent investigation</button>
+  </form>
+  <p class="action-note">The agent gathers more evidence using only approved read-only tools
+    over the stored telemetry. It takes no remediation actions on the endpoint. Each run is
+    started by this button only.</p>
+</section>
 
 {# ---- failure state (status error / error_unrecorded) ---- #}
 {% if page.failure %}
@@ -74,6 +99,7 @@
 {# ---- current result (status investigated only) ---- #}
 {% if page.current_report %}
 <section class="panel panel-current" aria-labelledby="current-heading">
+  <p class="panel-tag">Current result</p>
   <h2 id="current-heading">Agent report{% if page.current_report.model_label %} ({{ page.current_report.model_label }}){% endif %}</h2>
   {% if page.current_report.recorded_at %}<p class="hint">Saved {{ page.current_report.recorded_at }}</p>{% endif %}
   {{ report_body(page.current_report.report) }}
@@ -101,34 +127,48 @@
 {% endif %}
 
 <h2>Telemetry for this incident</h2>
-<table>
-  <tr><th>Telemetry ID</th><th>ts</th><th>host</th><th>Source event ID</th><th>process</th>
-      <th>pid</th><th>command_line</th><th>dest_ip:port</th></tr>
-  {% for e in page.events %}
-  <tr>
-    <td>{{ e.id }}</td><td>{{ e.ts }}</td><td>{{ e.host }}</td>
-    <td>{{ e.event_id }}</td><td>{{ e.process }}</td><td>{{ e.pid }}</td>
-    <td><code>{{ e.command_line }}</code></td>
-    <td>{{ e.dest_ip or '' }}{% if e.dest_port %}:{{ e.dest_port }}{% endif %}</td>
-  </tr>
-  {% endfor %}
-</table>
+<div class="table-scroll" role="region" aria-label="Telemetry for this incident (scrollable)" tabindex="0">
+  <table class="data-table data-table-wide">
+    <thead>
+      <tr><th scope="col">Telemetry ID</th><th scope="col">ts</th><th scope="col">host</th>
+          <th scope="col">Source event ID</th><th scope="col">process</th>
+          <th scope="col">pid</th><th scope="col">command_line</th><th scope="col">dest_ip:port</th></tr>
+    </thead>
+    <tbody>
+      {% for e in page.events %}
+      <tr>
+        <td>{{ e.id }}</td><td class="cell-nowrap">{{ e.ts }}</td><td>{{ e.host }}</td>
+        <td>{{ e.event_id }}</td><td>{{ e.process }}</td><td>{{ e.pid }}</td>
+        <td><code>{{ e.command_line }}</code></td>
+        <td>{{ e.dest_ip or '' }}{% if e.dest_port %}:{{ e.dest_port }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 
 <h2>Tool-call audit</h2>
 {% if page.tool_calls %}
-<table>
-  <tr><th>#</th><th>Tool</th><th>Args (preview)</th><th>Result (preview)</th>
-      <th>Error (preview)</th><th>ts</th></tr>
-  {% for c in page.tool_calls %}
-  <tr>
-    <td>{{ c.id }}</td><td>{{ c.tool_name }}</td>
-    <td><code>{{ c.args }}</code></td>
-    <td><code>{{ c.result }}</code></td>
-    <td>{{ c.error }}</td>
-    <td>{{ c.ts }}</td>
-  </tr>
-  {% endfor %}
-</table>
+<div class="table-scroll" role="region" aria-label="Tool-call audit (scrollable)" tabindex="0">
+  <table class="data-table data-table-wide">
+    <thead>
+      <tr><th scope="col">#</th><th scope="col">Tool</th><th scope="col">Args (preview)</th>
+          <th scope="col">Result (preview)</th><th scope="col">Error (preview)</th>
+          <th scope="col">ts</th></tr>
+    </thead>
+    <tbody>
+      {% for c in page.tool_calls %}
+      <tr>
+        <td>{{ c.id }}</td><td>{{ c.tool_name }}</td>
+        <td><code>{{ c.args }}</code></td>
+        <td><code>{{ c.result }}</code></td>
+        <td>{{ c.error }}</td>
+        <td class="cell-nowrap">{{ c.ts }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
 <p class="hint">No tool calls yet.</p>
 {% endif %}

@@ -41,6 +41,16 @@ ALLOWED_CLASS_TOKENS = {
     "status-open", "status-investigated", "status-error", "status-other",
     "panel", "panel-error", "panel-current", "panel-warning",
     "panel-historical", "hint",
+    # Literal layout classes introduced by the UI modernization (app/static/seaia.css).
+    # They appear only as literals in the templates, never from data.
+    "skip-link", "shell", "sidebar", "brand", "brand-mark", "brand-text", "brand-name",
+    "brand-sub", "nav", "nav-link", "signed-in", "content", "page-header", "page-lead",
+    "back-link", "card", "action-card", "action-note", "meta-grid", "meta-item",
+    "meta-label", "meta-value", "visually-hidden", "table-scroll", "data-table",
+    "data-table-wide", "cell-nowrap", "cell-title", "button", "button-primary",
+    "report-summary", "report-meta", "report-list", "uncertainty", "panel-tag",
+    "empty-state", "field-label", "field-help", "code-sample", "form-actions", "notice",
+    "notice-warning",
 }
 
 

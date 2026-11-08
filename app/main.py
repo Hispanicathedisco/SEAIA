@@ -47,6 +47,9 @@ validate_for_serving(settings)
 app = FastAPI(title="SEAIA — Security Endpoint AI Agent")
 init_db()
 
+# Presentation assets only (CSS). Public by design: it holds no data or secrets.
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
 security = HTTPBasic()
 
 
