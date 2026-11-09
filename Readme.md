@@ -373,10 +373,26 @@ is refused rather than modified.
 
 ### Rolling back
 
-* **Code rollback:** safe at any time. The schema changes are additive, so an
-  older version of the code simply ignores the new tables.
-* **Complete database rollback:** stop SEAIA and restore the pre-upgrade backup
-  you took above. Do not drop tables by hand as a rollback procedure.
+Older code intentionally **refuses** a database whose recorded schema is newer
+than the code knows (see above): it will not start against it, and it never
+modifies it. Replacing only the code after a migration has run is therefore
+**not** a supported rollback. Once a schema migration has been applied, rolling
+back means restoring a matching code version and a matching database together:
+
+1. **Stop SEAIA** and confirm the process has exited.
+2. **Restore the matching pre-migration database backup** (the backup you took
+   before upgrading) over the database file. Do not edit migration tables or
+   drop tables by hand as a rollback procedure.
+3. **Restore or run the matching older code**, the version that was running when
+   that backup was taken.
+4. **Verify compatibility before startup:** the code and the restored database
+   must belong to the same version. If you are unsure, do not start SEAIA;
+   an older build refusing a newer database is the expected safe outcome.
+5. Start SEAIA and check that it starts cleanly.
+
+Keep the pre-upgrade backup, stored outside the application directory, until the
+new version has been verified. Without a backup, a migrated database cannot be
+rolled back.
 
 Reports stored before this change use the older citation key `event_id`; they
 are kept as they are and are not reinterpreted.

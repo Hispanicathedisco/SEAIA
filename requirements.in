@@ -1,13 +1,14 @@
 # Runtime dependency inputs (pip-tools source of truth). Runtime only: test and
 # lock tooling lives in requirements-dev.in.
 #
-# requirements.txt in this repository is NOT yet a lock: it is unpinned and
-# unhashed. Real hashed locks must be generated in the authorized Windows VM
-# with the deployment Python version (never on a different OS/Python):
+# requirements.txt in this repository is the pinned, SHA-256-hashed lock generated
+# from this file in the authorized Windows VM with the deployment Python version.
+# When intentionally updating dependencies, regenerate it there (never on a
+# different OS/Python), review the diff, and run the full offline suite:
 #
 #   pip-compile --generate-hashes --strip-extras requirements.in -o requirements.txt
 #
-# Install a lock with:
+# Install the lock with:
 #   pip install --require-hashes -r requirements.txt
 fastapi>=0.110
 uvicorn>=0.29

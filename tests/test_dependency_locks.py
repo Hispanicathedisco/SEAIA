@@ -161,6 +161,33 @@ def test_readme_states_lock_gate_incomplete_while_runtime_file_is_unlocked():
         assert "INCOMPLETE" in readme and "not a lock" in readme
 
 
+# ------------------- documentation accuracy (Task 0) -----------------------
+
+def _rollback_section() -> str:
+    readme = (REPO / "Readme.md").read_text(encoding="utf-8")
+    start = readme.index("### Rolling back")
+    end = readme.index("\n---", start)
+    return " ".join(readme[start:end].split()).lower()
+
+
+def test_readme_rollback_requires_restoring_backup_and_matching_code_together():
+    readme = " ".join((REPO / "Readme.md").read_text(encoding="utf-8").split()).lower()
+    section = _rollback_section()
+    assert "safe at any time" not in readme
+    assert "restore the matching pre-migration database backup" in section
+    assert "matching code version and a matching database together" in section
+    assert "refuses" in section and "newer" in section
+    assert "stop seaia" in section and "verify compatibility before startup" in section
+
+
+def test_dependency_inputs_do_not_claim_the_locks_are_missing():
+    for path in (RUNTIME_IN, DEV_IN):
+        text = path.read_text(encoding="utf-8").lower()
+        assert "not yet a lock" not in text
+        assert "does not exist yet" not in text
+        assert "unpinned" not in text
+
+
 # ----------------------------- the actual gate ----------------------------
 
 def test_hashed_lock_gate():
