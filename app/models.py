@@ -9,11 +9,27 @@ from datetime import datetime
 from typing import Annotated, Any, List, Literal, Optional
 from pydantic import (
     AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field,
-    StringConstraints, field_validator,
+    StringConstraints, create_model, field_validator, model_validator,
 )
+from pydantic_core import PydanticCustomError
+
+from .telemetry.schema import FIELD_TYPES, UPLOAD_EXTENSION_FIELDS
+from .telemetry.vocab import SERVER_OWNED_FIELDS
 
 
-class TelemetryEvent(BaseModel):
+class _UploadEventCore(BaseModel):
+    """The original analyst-upload fields, exactly as before (lenient types,
+    naive timestamps accepted, ordinary unknown keys ignored). Server-owned
+    field names are rejected up front."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_server_owned_fields(cls, data):
+        if isinstance(data, dict) and any(
+                isinstance(key, str) and key in SERVER_OWNED_FIELDS for key in data):
+            raise PydanticCustomError("server_owned_field", "server_owned_field")
+        return data
+
     timestamp: datetime
     host: str = Field(..., min_length=1, max_length=128)
     event_id: int
@@ -26,6 +42,25 @@ class TelemetryEvent(BaseModel):
     user: Optional[str] = Field(default=None, max_length=128)
     dest_ip: Optional[str] = Field(default=None, max_length=64)
     dest_port: Optional[int] = Field(default=None, ge=0, le=65535)
+
+
+# PM1 Task 2: the analyst-upload model gains the same OPTIONAL, bounded live-telemetry
+# fields as the collector contract (single source: app.telemetry.schema.FIELD_SPECS).
+# Compatibility is deliberate and documented:
+#   * every pre-existing input still validates exactly as before (naive timestamps
+#     included); the new fields are all optional;
+#   * ordinary unknown keys are still IGNORED (extra="ignore", the Pydantic default)
+#     because analysts paste arbitrary exports; but a SERVER-OWNED field
+#     (collector_id, batch_id, received_ts, ingest_source, ingest_batch_pk,
+#     event_sha256, ts_epoch_us, ts_zone) is REJECTED, never silently dropped
+#     (R-SCH-3), by a narrow pre-validation check on the upload base class;
+#   * the new fields are not yet persisted or shown to the LLM tools/incident view.
+TelemetryEvent = create_model(
+    "TelemetryEvent",
+    __base__=_UploadEventCore,
+    __module__=__name__,
+    **{name: (Optional[FIELD_TYPES[name]], None) for name in UPLOAD_EXTENSION_FIELDS},
+)
 
 
 # --- Tool argument schemas (validated server side) ---
