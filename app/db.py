@@ -592,6 +592,30 @@ def create_incident_if_new(rule: str, host: str, pid: Optional[int], title: str,
             return None  # duplicate incident for same rule/host/pid
 
 
+def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pid: Optional[int],
+                              title: str, severity: str, event_ids: List[int],
+                              created_ts: Optional[str] = None) -> Optional[int]:
+    """Connection-aware ``create_incident_if_new`` for use INSIDE the caller's transaction.
+
+    It never begins, commits, or rolls back: the incident row lives or dies with
+    whatever else the caller's transaction does (detection ledger: incident rows and
+    the batch state change commit together). Idempotency comes from the existing
+    ``UNIQUE(rule, host, pid)`` constraint via ``ON CONFLICT DO NOTHING``: a duplicate
+    returns ``None`` ("already exists"), exactly like the original, while any OTHER
+    constraint or database error still raises instead of being mistaken for a duplicate.
+    """
+    cur = conn.execute(
+        """INSERT INTO incidents
+           (rule, host, pid, title, severity, status, created_ts, event_ids)
+           VALUES (?,?,?,?,?, 'open', ?, ?)
+           ON CONFLICT (rule, host, pid) DO NOTHING""",
+        (rule, host, pid, title, severity,
+         created_ts if created_ts is not None else datetime.now(timezone.utc).isoformat(),
+         json.dumps(event_ids)),
+    )
+    return cur.lastrowid if cur.rowcount == 1 else None
+
+
 def list_incidents() -> List[Dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
