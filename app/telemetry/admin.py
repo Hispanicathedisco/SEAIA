@@ -3,12 +3,19 @@
     python -m app.telemetry.admin [--db PATH] preflight
     python -m app.telemetry.admin [--db PATH] backup --to DESTINATION
     python -m app.telemetry.admin restore-check CANDIDATE
+    python -m app.telemetry.admin [--db PATH] collectors create --display-name NAME --host-label HOST [--force-non-tty]
+    python -m app.telemetry.admin [--db PATH] collectors list
+    python -m app.telemetry.admin [--db PATH] collectors disable|enable|revoke COLLECTOR_ID
+    python -m app.telemetry.admin [--db PATH] collectors reissue-enrollment COLLECTOR_ID [--force-non-tty]
+    python -m app.telemetry.admin [--db PATH] reconcile [--limit N] [--time-budget-seconds S] [--reset]
 
-Design 12 is executable with these commands. Properties:
+Design 12 is executable with the first three commands (Task 8); design 6.7, 7 and 10 with the
+collector and reconcile commands (Task 14). Properties:
 
-* Standard library plus ``app.db`` only. No web framework, model client, or
-  network library is imported; the CLI has no network surface. Authority is OS
-  access to the database file.
+* Standard library plus local SEAIA database, configuration, registry, token,
+  and detection-ledger modules only. No web framework, model client, or network
+  library is imported; the CLI has no network surface. Authority is OS access
+  to the database file.
 * ``preflight`` and ``restore-check`` open databases with SQLite read-only URI
   semantics and never create, write, or delete anything.
 * ``backup`` uses SQLite's online backup API (consistent even while another
@@ -18,22 +25,43 @@ Design 12 is executable with these commands. Properties:
 * Output is bounded, fixed-vocabulary metadata. Telemetry values, credentials,
   token or enrollment-code hashes, and raw SQLite exception text are never
   printed: every failure maps to a fixed message.
+
+Collector and reconcile commands (operator authority = OS access to the database file; no network
+surface, no ``.env`` loading - configuration comes from the PROCESS ENVIRONMENT only):
+
+* The database path is resolved exactly once, then every such command first prints
+  ``database``, ``schema_version`` and ``code_schema_version``. A missing, unreadable, incomplete,
+  pending-migration or newer-than-code database is refused BEFORE anything is opened for writing;
+  the operational connection is existing-file read/write (never creates a database) and is always
+  closed.
+* ``collectors create`` / ``reissue-enrollment`` print a plaintext enrollment code ONCE, to standard
+  output only, and only to an interactive terminal (or with the explicit ``--force-non-tty``). The
+  terminal check happens BEFORE the mutation, so a refusal changes nothing. Audit rows
+  (``actor='cli'``) are written by the registry operations, never by this module.
+* Exit codes: 0 success; 1 refusal (database/terminal/state/policy); 2 invalid argument or usage;
+  3 the operation failed or could not finish (busy database, internal error, unfinished work).
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import math
 import os
 import sqlite3
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Sequence, TextIO, Tuple
+from typing import Callable, List, Mapping, Optional, Sequence, TextIO, Tuple
 
+from app import config as appconfig
 from app import db as appdb
+from . import detection_ledger
 from . import migrations as telemetry_migrations
+from . import registry
 from . import sql as telemetry_sql
+from . import tokens as telemetry_tokens
 
 # The directory that holds ``app/`` (the repository / unpacked ZIP). Backups must
 # never be written into it: they contain evidence and credential hashes.
@@ -81,7 +109,30 @@ _MESSAGES = {
     "verify_failed": "the completed backup failed verification; it was removed",
     "no_schema": "the file contains no SEAIA schema",
     "schema_incomplete": "the database records migration {name} but its objects are missing",
+    # --- collector / reconcile commands (Task 14) ---
+    "pending_migrations": "the database has pending migrations; start the application once (or follow the "
+                          "upgrade procedure) before managing collectors. Nothing was changed",
+    "non_tty": "refusing to print a one-time enrollment code to a non-interactive stream; run this in a "
+               "terminal, or pass --force-non-tty explicitly. Nothing was changed",
+    "config_invalid": "the SEAIA_* environment configuration is invalid; fix it and retry. "
+                      "Nothing was changed",
+    "op_invalid_argument": "an argument is not valid. Nothing was changed",
+    "op_host_label_in_use": "another live collector (pending, enrolled, active or disabled) already uses "
+                            "this host label; revoke it first to reuse the label. Nothing was changed",
+    "op_not_found": "no such collector. Nothing was changed",
+    "op_invalid_state": "the collector is not in a state that allows this operation. Nothing was changed",
+    "op_busy": "the database is busy; try again. Nothing was changed",
+    "op_failed": "the operation could not be completed. Nothing was changed",
+    "op_unfinished": "the run could not finish all of its work (busy database or unrecorded failures); "
+                     "run it again",
 }
+
+EXIT_OK = 0
+EXIT_REFUSED = 1
+EXIT_INVALID = 2
+EXIT_FAILED = 3
+_EXIT_CODES = {"op_invalid_argument": EXIT_INVALID, "op_busy": EXIT_FAILED, "op_failed": EXIT_FAILED,
+               "op_unfinished": EXIT_FAILED}
 
 
 def _error(code: str, **fmt) -> AdminError:
@@ -442,6 +493,240 @@ def restore_check(candidate) -> RestoreCheckResult:
                               "ok", tuple(warnings))
 
 
+# ------------------- operational commands: collectors / reconcile -------------------
+
+def _is_tty(stream: object) -> bool:
+    check = getattr(stream, "isatty", None)
+    try:
+        return bool(check()) if callable(check) else False
+    except Exception:                                  # noqa: BLE001 - a broken stream is "not a terminal"
+        return False
+
+
+def _emit_header(out: TextIO, path: Path, schema_version: str) -> None:
+    _emit(out, "database", path)
+    _emit(out, "schema_version", schema_version)
+    _emit(out, "code_schema_version", len(appdb.MIGRATIONS))
+
+
+def _gate_database(path: Path, out: TextIO) -> None:
+    """Print the header, then refuse unless the database is an existing, readable, complete, fully
+    migrated file that is not newer than this code. Opens read-only: nothing can change here."""
+    conn: Optional[sqlite3.Connection] = None
+    version = "n/a"
+    try:
+        if path.is_file():
+            try:
+                conn = _open(path, "ro", READ_TIMEOUT_SECONDS)
+                version = str(_applied_count(conn))
+            except (AdminError, sqlite3.Error):
+                version = "n/a"
+        _emit_header(out, path, version)                 # always printed first, even before a refusal
+        if not path.exists():
+            raise _error("not_found")
+        if not path.is_file():
+            raise _error("not_a_file")
+        if conn is None:
+            raise _error("unreadable")
+        try:
+            pending = appdb.pending_migrations(conn)
+        except appdb.MigrationError:
+            raise _error("newer") from None
+        if pending:
+            raise _error("pending_migrations")
+        _verify_applied_schema(conn, len(appdb.MIGRATIONS))
+        if not _integrity(conn, quick=True):
+            raise _error("integrity")
+    except sqlite3.Error:
+        raise _error("unreadable") from None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _connect_operational(path: Path) -> sqlite3.Connection:
+    """Existing-file read/write (``mode=rw``: a missing database is an error, never created), with
+    autocommit so the registry and ledger own their explicit transactions."""
+    try:
+        return sqlite3.connect(_uri(path, "rw"), uri=True, timeout=BUSY_TIMEOUT_SECONDS,
+                               isolation_level=None)
+    except sqlite3.Error:
+        raise _error("unreadable") from None
+
+
+def _op_error(code: str) -> AdminError:
+    return AdminError(code, _MESSAGES[code])
+
+
+def _registry_failure(exc: "registry.RegistryError") -> AdminError:
+    mapping = {"invalid_argument": "op_invalid_argument", "host_label_in_use": "op_host_label_in_use",
+               "not_found": "op_not_found", "invalid_state": "op_invalid_state", "busy": "op_busy"}
+    return _op_error(mapping.get(exc.code, "op_failed"))
+
+
+def _quoted(value: str) -> str:
+    """Operator-entered text, JSON-quoted so it cannot forge another output line."""
+    return json.dumps(value, ensure_ascii=True)
+
+
+def _require_tty(out: TextIO, force: bool) -> None:
+    if not force and not _is_tty(out):
+        raise _op_error("non_tty")
+
+
+def _collector_id_arg(value: str) -> str:
+    try:
+        return telemetry_tokens.parse_collector_id(value)
+    except telemetry_tokens.CredentialFormatError:
+        raise argparse.ArgumentTypeError(
+            "COLLECTOR_ID must be col_ followed by 26 characters from a-z and 2-7") from None
+
+
+def _limit_arg(value: str) -> int:
+    message = f"--limit must be a whole number from 1 to {detection_ledger.RECONCILE_MAX_LIMIT}"
+    if not value.isascii() or not value.isdigit() or len(value) > 6:
+        raise argparse.ArgumentTypeError(message)
+    number = int(value)
+    if not 1 <= number <= detection_ledger.RECONCILE_MAX_LIMIT:
+        raise argparse.ArgumentTypeError(message)
+    return number
+
+
+def _budget_arg(value: str) -> float:
+    message = "--time-budget-seconds must be a positive number of seconds (at most 86400)"
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(message) from None
+    if not math.isfinite(number) or not 0 < number <= 86_400 or not value.isascii():
+        raise argparse.ArgumentTypeError(message)
+    return number
+
+
+def _collector_line(record: "registry.CollectorRecord") -> str:
+    return json.dumps({
+        "collector_id": record.collector_id, "display_name": record.display_name,
+        "host_label": record.host_label, "status": record.status,
+        "token_version": record.token_version, "created_ts": record.created_ts,
+        "enrolled_ts": record.enrolled_ts, "last_seen_ts": record.last_seen_ts,
+        "collector_version": record.collector_version,
+        "has_previous_token": record.has_previous_token}, sort_keys=True, ensure_ascii=True)
+
+
+def _show_code(out: TextIO, collector_id: str, expires_ts: str, code: "telemetry_tokens.EnrollmentCode") -> None:
+    """The ONE place a plaintext enrollment code is written - to standard output only."""
+    _emit(out, "collector_id", collector_id)
+    _emit(out, "enrollment_expires", expires_ts)
+    _emit(out, "enrollment_code", code.reveal())
+    _emit(out, "note", "the enrollment code is shown once and cannot be recovered; use "
+                       "collectors reissue-enrollment if it is lost")
+
+
+def _run_collectors(args, conn: sqlite3.Connection, settings: "appconfig.Settings", out: TextIO,
+                    now: Callable[[], datetime]) -> int:
+    command = args.collectors_command
+    try:
+        if command == "create":
+            created = registry.create_collector(
+                conn, args.display_name, args.host_label, now,
+                enroll_ttl_minutes=settings.collector_enroll_ttl_minutes)
+            _emit(out, "result", "created")
+            _emit(out, "status", "pending")
+            _emit(out, "host_label", _quoted(created.host_label))
+            _show_code(out, created.collector_id, created.expires_ts, created.enrollment_code)
+        elif command == "list":
+            records = registry.list_collectors(conn)
+            _emit(out, "collectors", len(records))
+            for record in records:
+                _emit(out, "collector", _collector_line(record))
+            _emit(out, "result", "ok")
+        elif command == "reissue-enrollment":
+            reissued = registry.reissue_enrollment(
+                conn, args.collector_id, now, enroll_ttl_minutes=settings.collector_enroll_ttl_minutes)
+            _emit(out, "result", "reissued")
+            _emit(out, "status", "pending")
+            _emit(out, "note", "every previous token and enrollment code for this collector is now invalid")
+            _show_code(out, reissued.collector_id, reissued.expires_ts, reissued.enrollment_code)
+        else:                                            # disable | enable | revoke
+            action = {"disable": registry.disable, "enable": registry.enable,
+                      "revoke": registry.revoke}[command]
+            record = action(conn, args.collector_id, now)
+            _emit(out, "result", command + "d" if command != "revoke" else "revoked")
+            _emit(out, "collector_id", record.collector_id)
+            _emit(out, "status", record.status)
+            if command == "disable":
+                _emit(out, "note", "the host label stays reserved until the collector is revoked")
+            if command == "revoke":
+                _emit(out, "note", "all tokens are invalid and the host label is free for reuse")
+    except registry.RegistryError as exc:
+        raise _registry_failure(exc) from None
+    return EXIT_OK
+
+
+def _run_reconcile(args, conn: sqlite3.Connection, settings: "appconfig.Settings", out: TextIO,
+                   now: Callable[[], datetime]) -> int:
+    max_attempts = settings.collector_detection_max_attempts
+    try:
+        if args.reset:
+            _emit(out, "reset_failed", detection_ledger.reset_failed(
+                conn, now, limit=args.limit, max_attempts=max_attempts))
+        report = detection_ledger.reconcile(
+            conn, now, limit=args.limit, time_budget_seconds=args.time_budget_seconds,
+            max_attempts=max_attempts)
+    except (detection_ledger.LedgerError, ValueError):
+        raise _op_error("op_failed") from None
+    _emit(out, "limit", args.limit)
+    _emit(out, "max_attempts", max_attempts)
+    _emit(out, "selected", report.selected)
+    _emit(out, "completed", report.completed)
+    _emit(out, "failed", report.failed)
+    _emit(out, "skipped", report.skipped)
+    _emit(out, "busy", report.busy)
+    _emit(out, "unrecorded", report.unrecorded)
+    _emit(out, "incidents_created", report.incidents_created)
+    _emit(out, "stopped_by_time_budget", "yes" if report.stopped_by_budget else "no")
+    if report.busy or report.unrecorded:
+        raise _op_error("op_unfinished")
+    _emit(out, "result", "ok")
+    return EXIT_OK
+
+
+def _run_operational(args, out: TextIO, err: TextIO, environ: Mapping[str, str],
+                     now: Callable[[], datetime]) -> int:
+    """collectors ... / reconcile. Exactly one path resolution; header first; gate before any write."""
+    settings = None
+    config_failed = False
+    try:
+        settings = appconfig.load_settings(environ)
+    except Exception:                                  # noqa: BLE001 - only a fixed message is shown
+        config_failed = True
+    raw_path = args.db or (settings.db_path if settings is not None
+                           else environ.get("SEAIA_DB_PATH") or appconfig.DEFAULT_DB_PATH)
+    path = Path(raw_path).expanduser().resolve()      # the ONE resolution
+    try:
+        if config_failed:
+            _emit_header(out, path, "n/a")
+            raise _op_error("config_invalid")
+        _gate_database(path, out)
+        if args.command == "collectors" and args.collectors_command in ("create", "reissue-enrollment"):
+            _require_tty(out, args.force_non_tty)      # BEFORE the mutation
+        conn = _connect_operational(path)
+        try:
+            if args.command == "reconcile":
+                return _run_reconcile(args, conn, settings, out, now)
+            return _run_collectors(args, conn, settings, out, now)
+        finally:
+            conn.close()
+    except AdminError as exc:
+        _emit(err, "error", exc.message)
+        _emit(out, "result", "refused")
+        return _EXIT_CODES.get(exc.code, EXIT_REFUSED)
+    except Exception:                                  # noqa: BLE001 - never print exception text
+        _emit(err, "error", _MESSAGES["op_failed"])
+        _emit(out, "result", "failed")
+        return EXIT_FAILED
+
+
 # ------------------------------------ CLI -----------------------------------
 
 def _emit(out: TextIO, key: str, value) -> None:
@@ -507,14 +792,52 @@ def build_parser() -> argparse.ArgumentParser:
                                     "file path; never overwrites; never inside the code directory")
     check_parser = sub.add_parser("restore-check", help="verify a backup could be restored; changes nothing")
     check_parser.add_argument("candidate", help="path of the backup file to verify")
+
+    collectors = sub.add_parser(
+        "collectors", help="manage live-telemetry collectors (operator authority; no network surface)")
+    csub = collectors.add_subparsers(dest="collectors_command", required=True)
+    create = csub.add_parser("create", help="create a pending collector and print its one-time enrollment code")
+    create.add_argument("--display-name", required=True, metavar="NAME", help="1-64 printable characters")
+    create.add_argument("--host-label", required=True, metavar="HOST",
+                        help="1-128 printable characters; unique (case-insensitively) among live collectors")
+    csub.add_parser("list", help="list collectors (no credential material)")
+    for name, text in (("disable", "refuse authentication; the host label stays reserved"),
+                       ("enable", "restore a disabled collector (its credential is unchanged)"),
+                       ("revoke", "permanently invalidate every token and free the host label")):
+        item = csub.add_parser(name, help=text)
+        item.add_argument("collector_id", metavar="COLLECTOR_ID", type=_collector_id_arg)
+    reissue = csub.add_parser(
+        "reissue-enrollment",
+        help="cancel open codes, invalidate every token, and print a new one-time enrollment code")
+    reissue.add_argument("collector_id", metavar="COLLECTOR_ID", type=_collector_id_arg)
+    for item in (create, reissue):
+        item.add_argument("--force-non-tty", action="store_true",
+                          help="print the one-time enrollment code even though standard output is not a terminal")
+
+    reconcile = sub.add_parser(
+        "reconcile", help="retry detection for pending and retry-ready failed batches (bounded, idempotent)")
+    reconcile.add_argument("--limit", type=_limit_arg, default=detection_ledger.RECONCILE_DEFAULT_LIMIT,
+                           metavar="N", help="batches to process, 1-100 (default 100)")
+    reconcile.add_argument("--time-budget-seconds", type=_budget_arg, default=None, metavar="S",
+                           help="stop between batches after S seconds")
+    reconcile.add_argument("--reset", action="store_true",
+                           help="first return attempt-capped failed batches to pending, then reconcile")
     return parser
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def main(argv: Optional[Sequence[str]] = None, out: Optional[TextIO] = None,
-         err: Optional[TextIO] = None) -> int:
+         err: Optional[TextIO] = None, *, environ: Optional[Mapping[str, str]] = None,
+         now: Optional[Callable[[], datetime]] = None) -> int:
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     args = build_parser().parse_args(argv)
+    if args.command in ("collectors", "reconcile"):
+        return _run_operational(args, out, err, os.environ if environ is None else environ,
+                                _utc_now if now is None else now)
     db_path = args.db if args.db else appdb.settings.db_path
     try:
         if args.command == "preflight":
