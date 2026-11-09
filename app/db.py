@@ -26,6 +26,7 @@ from typing import (Any, Callable, Dict, Iterable, Iterator, List, Optional,
                     Tuple)
 
 from .config import settings
+from .telemetry import migrations as telemetry_migrations
 from .report_validation import (FailureCategory, FailureDetail,
                                 InvestigationFailure, InvestigationSuccess)
 
@@ -337,6 +338,18 @@ def _apply_investigation_failures(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _apply_telemetry_live_columns(conn: sqlite3.Connection) -> None:
+    # Body lives in app/telemetry/migrations.py. It runs inside this migration's
+    # transaction, so any failure rolls back every column, index and back-filled row.
+    telemetry_migrations.apply_0003(conn, MigrationError)
+
+
+def _apply_collector_registry(conn: sqlite3.Connection) -> None:
+    # Creates the collector registry tables (hash-only credentials) and their
+    # indexes in this migration's transaction; a conflict rolls all of it back.
+    telemetry_migrations.apply_0004(conn, MigrationError)
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -347,6 +360,8 @@ class Migration:
 MIGRATIONS: Tuple[Migration, ...] = (
     Migration(1, "0001_baseline_schema", _apply_baseline),
     Migration(2, "0002_investigation_failures", _apply_investigation_failures),
+    Migration(3, telemetry_migrations.MIGRATION_0003, _apply_telemetry_live_columns),
+    Migration(4, telemetry_migrations.MIGRATION_0004, _apply_collector_registry),
 )
 
 

@@ -12,8 +12,26 @@ from app.db import (MIGRATIONS, Migration, MigrationError, SCHEMA,
                     _apply_migrations, current_schema_version,
                     get_migration_state, init_db)
 
+# The exact, pinned migration list. Adding or renaming a migration is a deliberate
+# edit here; it can never happen by accident.
+EXPECTED_MIGRATIONS = (
+    (1, "0001_baseline_schema"),
+    (2, "0002_investigation_failures"),
+    (3, "0003_telemetry_live_columns"),
+    (4, "0004_collectors"),
+)
+LATEST_VERSION = len(EXPECTED_MIGRATIONS)
+NEXT_VERSION = len(MIGRATIONS) + 1          # version for test-only extra migrations
+
+# Columns the pre-PM1 telemetry table had. Preservation checks compare these only,
+# so additive PM1 columns never mask (or break) a legacy-data comparison.
+ORIGINAL_TELEMETRY_COLUMNS = ("id", "ts", "host", "event_id", "event_type", "process",
+                              "pid", "parent_pid", "parent_process", "command_line",
+                              "username", "dest_ip", "dest_port")
+
 EXPECTED_TABLES = {"telemetry", "incidents", "tool_calls", "assessments",
-                   "schema_migrations", "investigation_failures"}
+                   "schema_migrations", "investigation_failures",
+                   "collectors", "collector_enrollments", "collector_audit"}
 
 
 def new_path(tmp_path, name="seaia_test.db"):
@@ -33,7 +51,10 @@ def table_names(path):
 def dump(path, table):
     conn = sqlite3.connect(str(path))
     try:
-        return conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+        columns = "*"
+        if table == "telemetry":                 # never SELECT * on the evolving table
+            columns = ", ".join(ORIGINAL_TELEMETRY_COLUMNS)
+        return conn.execute(f"SELECT {columns} FROM {table} ORDER BY 1").fetchall()
     finally:
         conn.close()
 
@@ -79,9 +100,8 @@ def test_fresh_database_gets_every_table_and_both_versions(tmp_path, point_at):
     path = point_at(new_path(tmp_path))
     init_db()
     assert table_names(path) == EXPECTED_TABLES
-    assert [(m.version, m.name) for m in get_migration_state()] == [
-        (1, "0001_baseline_schema"), (2, "0002_investigation_failures")]
-    assert current_schema_version() == 2
+    assert [(m.version, m.name) for m in get_migration_state()] == list(EXPECTED_MIGRATIONS)
+    assert current_schema_version() == LATEST_VERSION
     assert all(m.applied_ts for m in get_migration_state())
 
 
@@ -133,7 +153,7 @@ def test_compatible_legacy_database_is_migrated_with_every_row_preserved(tmp_pat
     for table, rows in before.items():
         assert dump(path, table) == rows, table             # byte-for-byte
     assert [r[0] for r in dump(path, "telemetry")] == [41, 97]   # ids unchanged
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
 
 
 def test_new_telemetry_ids_continue_after_migration_without_reuse(tmp_path, point_at):
@@ -175,7 +195,7 @@ def test_legacy_table_with_extra_nullable_column_is_compatible(tmp_path, point_a
     conn.commit()
     conn.close()
     init_db()
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
 
 
 def _legacy_with(path, replacement_table_sql, table):
@@ -271,19 +291,22 @@ def test_resuming_after_only_the_baseline_was_applied(tmp_path, point_at):
     _apply_migrations(path, MIGRATIONS[:1])
     assert current_schema_version() == 1 and "investigation_failures" not in table_names(path)
     init_db()
-    assert current_schema_version() == 2 and "investigation_failures" in table_names(path)
+    assert current_schema_version() == LATEST_VERSION and "investigation_failures" in table_names(path)
 
 
 # -------------------------------- rollback ----------------------------------
 
-def _failing_migration(version=3):
+FAILING_NAME = f"{NEXT_VERSION:04d}_intentionally_failing"
+
+
+def _failing_migration(version=NEXT_VERSION):
     def apply(conn):
         conn.execute("CREATE TABLE partial_one (x INTEGER)")
         conn.execute("INSERT INTO incidents (rule, host, pid, title, severity, status, created_ts, "
                      "event_ids) VALUES ('R','H',1,'t','high','open','2026-11-10T14:00:00+00:00','[]')")
         conn.execute("CREATE TABLE partial_two (x INTEGER)")
         conn.execute("THIS IS NOT VALID SQL")
-    return Migration(version, "0003_intentionally_failing", apply)
+    return Migration(version, FAILING_NAME, apply)
 
 
 def test_failing_migration_rolls_back_every_partial_change(tmp_path):
@@ -292,7 +315,7 @@ def test_failing_migration_rolls_back_every_partial_change(tmp_path):
     with pytest.raises(MigrationError) as info:
         _apply_migrations(path, MIGRATIONS + (_failing_migration(),))
     message = str(info.value)
-    assert "0003_intentionally_failing" in message and "rolled back" in message
+    assert FAILING_NAME in message and "rolled back" in message
     assert "OperationalError" in message
     assert "NOT VALID SQL" not in message and "INSERT" not in message     # no SQL in messages
     tables = table_names(path)
@@ -301,7 +324,7 @@ def test_failing_migration_rolls_back_every_partial_change(tmp_path):
     conn = sqlite3.connect(str(path))
     versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
     conn.close()
-    assert versions == [1, 2]                                              # 3 never recorded
+    assert versions == list(range(1, NEXT_VERSION))                        # failing one never recorded
 
 
 def test_failure_on_a_fresh_database_leaves_earlier_migrations_intact(tmp_path):
@@ -311,14 +334,14 @@ def test_failure_on_a_fresh_database_leaves_earlier_migrations_intact(tmp_path):
     conn = sqlite3.connect(str(path))
     versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
     conn.close()
-    assert versions == [1, 2]                  # each migration is its own transaction
+    assert versions == list(range(1, NEXT_VERSION))   # each migration is its own transaction
 
 
 def test_a_failed_migration_can_be_retried_after_it_is_fixed(tmp_path):
     path = new_path(tmp_path)
     with pytest.raises(MigrationError):
         _apply_migrations(path, MIGRATIONS + (_failing_migration(),))
-    fixed = Migration(3, "0003_intentionally_failing",
+    fixed = Migration(NEXT_VERSION, FAILING_NAME,
                       lambda conn: conn.execute("CREATE TABLE partial_one (x INTEGER)"))
     _apply_migrations(path, MIGRATIONS + (fixed,))
     assert "partial_one" in table_names(path)
@@ -417,7 +440,7 @@ def test_concurrent_initialization_applies_each_migration_exactly_once(tmp_path,
     conn = sqlite3.connect(str(path))
     rows = conn.execute("SELECT version, name FROM schema_migrations ORDER BY version").fetchall()
     conn.close()
-    assert rows == [(1, "0001_baseline_schema"), (2, "0002_investigation_failures")]
+    assert rows == list(EXPECTED_MIGRATIONS)
     assert table_names(path) == EXPECTED_TABLES
     assert [r[0] for r in dump(path, "telemetry")] == [41, 97]
 
@@ -438,7 +461,7 @@ def test_concurrent_fresh_database_initialization(tmp_path, point_at):
         t.start()
     for t in threads:
         t.join(timeout=60)
-    assert errors == [] and current_schema_version() == 2
+    assert errors == [] and current_schema_version() == LATEST_VERSION
 
 
 # --------------------------- environment guarantees -------------------------
@@ -446,14 +469,44 @@ def test_concurrent_fresh_database_initialization(tmp_path, point_at):
 def test_migration_code_never_uses_executescript_wal_or_network():
     import inspect
     import re
-    for function in (db._apply_one_migration, db._apply_migrations, db._apply_baseline,
-                     db._apply_investigation_failures, db.init_db):
+    import importlib
+    functions = [db._apply_one_migration, db._apply_migrations, db._apply_baseline,
+                 db._apply_investigation_failures, db.init_db]
+    # every registered migration's apply callable is scanned, whatever it is called
+    functions += [m.apply for m in MIGRATIONS]
+    for function in functions:
         assert "executescript" not in inspect.getsource(function), function.__name__
-    module_source = inspect.getsource(db)
-    assert "journal_mode" not in module_source
-    assert not re.search(r"\bwal\b", module_source, re.IGNORECASE)
-    for network_module in ("import socket", "import urllib", "import requests", "import httpx"):
-        assert network_module not in module_source
+    sources = [inspect.getsource(db)]
+    # telemetry migration/SQL modules are scanned too, whenever they exist
+    for name in ("app.telemetry.sql", "app.telemetry.migrations"):
+        try:
+            sources.append(inspect.getsource(importlib.import_module(name)))
+        except ModuleNotFoundError:
+            pass
+    for module_source in sources:
+        assert "journal_mode" not in module_source
+        assert "executescript" not in module_source
+        assert not re.search(r"\bwal\b", module_source, re.IGNORECASE)
+        for network_module in ("import socket", "import urllib", "import requests", "import httpx"):
+            assert network_module not in module_source
+
+
+def test_migration_list_is_exactly_the_pinned_expectation():
+    assert tuple((m.version, m.name) for m in MIGRATIONS) == EXPECTED_MIGRATIONS
+    assert NEXT_VERSION == len(EXPECTED_MIGRATIONS) + 1
+
+
+@pytest.mark.parametrize("known", range(1, len(EXPECTED_MIGRATIONS)))
+def test_older_code_refuses_a_database_recorded_at_a_newer_version(tmp_path, known):
+    # "Older code" = the first `known` migrations, i.e. N-1 or fewer of the full list.
+    path = new_path(tmp_path)
+    _apply_migrations(path, MIGRATIONS)
+    before_schema, before_versions = snapshot(path), dump(path, "schema_migrations")
+    with pytest.raises(MigrationError) as info:
+        _apply_migrations(path, MIGRATIONS[:known])
+    assert "newer than this application" in str(info.value)
+    assert snapshot(path) == before_schema                       # nothing altered
+    assert dump(path, "schema_migrations") == before_versions
 
 
 # ============================================================================
@@ -559,7 +612,7 @@ def test_extra_legacy_column_is_allowed_only_when_nullable_or_defaulted(tmp_path
             "ALTER TABLE assessments ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
     before = {t: dump(path, t) for t in ("telemetry", "incidents", "tool_calls", "assessments")}
     init_db()
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
     for table, rows in before.items():
         assert dump(path, table) == rows
 
@@ -605,7 +658,7 @@ def test_a_separate_unique_index_over_exactly_those_columns_is_accepted(tmp_path
     legacy_with_table(path, "incidents", UNIQUENESS_VARIANTS["missing_constraint"](baseline_ddl("incidents")))
     run_sql(path, "CREATE UNIQUE INDEX ux_incidents_identity ON incidents(rule, host, pid)")
     init_db()
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
 
 
 # --------------------------- 3. AUTOINCREMENT identity ----------------------
@@ -651,7 +704,7 @@ def test_equivalent_spellings_of_the_autoincrement_primary_key_are_accepted(tmp_
     legacy_with_table(path, "telemetry",
                       replace_once(baseline_ddl("telemetry"), "id INTEGER PRIMARY KEY AUTOINCREMENT", spelling))
     init_db()
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
 
 
 # ---------------------------- 4. the named indexes --------------------------
@@ -718,7 +771,7 @@ def test_missing_named_indexes_are_created_with_the_baseline_definition(tmp_path
         "ix_tel_host_pid": ("telemetry", ["host", "pid"], [0]),
         "ix_tc_incident": ("tool_calls", ["incident_id"], [0]),
     }
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
     for table, rows in rows_before.items():
         assert dump(path, table) == rows
 
@@ -741,7 +794,7 @@ def test_unrelated_extra_indexes_on_baseline_tables_do_not_interfere(tmp_path, p
     run_sql(path, "CREATE INDEX ix_custom_process ON telemetry(process)")
     init_db()
     assert "ix_custom_process" in {r[1] for r in snapshot(path)}
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
 
 
 def test_a_fully_compatible_legacy_database_still_migrates_after_the_stricter_checks(tmp_path, point_at):
@@ -750,6 +803,6 @@ def test_a_fully_compatible_legacy_database_still_migrates_after_the_stricter_ch
     before = {t: dump(path, t) for t in ("telemetry", "incidents", "tool_calls", "assessments")}
     init_db()
     init_db()
-    assert current_schema_version() == 2
+    assert current_schema_version() == LATEST_VERSION
     for table, rows in before.items():
         assert dump(path, table) == rows

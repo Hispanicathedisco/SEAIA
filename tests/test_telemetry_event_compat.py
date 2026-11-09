@@ -117,9 +117,14 @@ def test_upload_flow_is_unchanged_for_the_sample_file(temp_db):
     ids = db_module.insert_events([e.model_dump() for e in validated])
     rows = db_module.get_events_by_ids(ids)
     assert len(rows) == 5
+    original = {"id", "ts", "host", "event_id", "event_type", "process", "pid", "parent_pid",
+                "parent_process", "command_line", "username", "dest_ip", "dest_port"}
     columns = set(rows[0])
-    assert columns == {"id", "ts", "host", "event_id", "event_type", "process", "pid", "parent_pid",
-                       "parent_process", "command_line", "username", "dest_ip", "dest_port"}
+    # Migration 0003 adds columns, but an upload leaves every one of them at its default.
+    assert original <= columns
+    for row in rows:
+        assert row["ingest_source"] == "upload"
+        assert all(row[name] is None for name in columns - original - {"ingest_source"})
     rules = sorted(i["rule"] for i in detect(rows))
     assert rules == ["R1_encoded_powershell", "R2_suspicious_process_outbound",
                      "R2_suspicious_process_outbound"]
@@ -136,7 +141,8 @@ def test_new_upload_fields_are_not_persisted_yet(temp_db):
                                                  process="a.exe", pid=5))
     ids = db_module.insert_events([event.model_dump()])
     row = db_module.get_events_by_ids(ids)[0]
-    assert "process_guid" not in row and row["process"] == "a.exe" and row["pid"] == 5
+    # The column now exists (migration 0003) but upload ingestion still does not populate it.
+    assert row["process_guid"] is None and row["process"] == "a.exe" and row["pid"] == 5
 
 
 def test_models_module_still_has_no_network_or_framework_imports():
