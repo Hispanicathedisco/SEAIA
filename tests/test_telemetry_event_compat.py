@@ -120,11 +120,15 @@ def test_upload_flow_is_unchanged_for_the_sample_file(temp_db):
     original = {"id", "ts", "host", "event_id", "event_type", "process", "pid", "parent_pid",
                 "parent_process", "command_line", "username", "dest_ip", "dest_port"}
     columns = set(rows[0])
-    # Migration 0003 adds columns, but an upload leaves every one of them at its default.
+    # Migration 0003 adds columns. An upload fills only its provenance trio
+    # (ingest_source, ts_epoch_us, ts_zone); every collector-only column stays NULL.
     assert original <= columns
+    provenance = {"ingest_source", "ts_epoch_us", "ts_zone"}
     for row in rows:
         assert row["ingest_source"] == "upload"
-        assert all(row[name] is None for name in columns - original - {"ingest_source"})
+        assert row["ts_zone"] in ("aware", "naive")
+        assert (row["ts_epoch_us"] is not None) == (row["ts_zone"] == "aware")
+        assert all(row[name] is None for name in columns - original - provenance)
     rules = sorted(i["rule"] for i in detect(rows))
     assert rules == ["R1_encoded_powershell", "R2_suspicious_process_outbound",
                      "R2_suspicious_process_outbound"]

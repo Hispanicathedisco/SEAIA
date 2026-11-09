@@ -19,6 +19,7 @@ EXPECTED_MIGRATIONS = (
     (2, "0002_investigation_failures"),
     (3, "0003_telemetry_live_columns"),
     (4, "0004_collectors"),
+    (5, "0005_ingest_ledgers"),
 )
 LATEST_VERSION = len(EXPECTED_MIGRATIONS)
 NEXT_VERSION = len(MIGRATIONS) + 1          # version for test-only extra migrations
@@ -31,7 +32,9 @@ ORIGINAL_TELEMETRY_COLUMNS = ("id", "ts", "host", "event_id", "event_type", "pro
 
 EXPECTED_TABLES = {"telemetry", "incidents", "tool_calls", "assessments",
                    "schema_migrations", "investigation_failures",
-                   "collectors", "collector_enrollments", "collector_audit"}
+                   "collectors", "collector_enrollments", "collector_audit",
+                   "ingest_batches", "ingest_rejections", "collector_status",
+                   "collector_channel_state", "coverage_anomalies"}
 
 
 def new_path(tmp_path, name="seaia_test.db"):

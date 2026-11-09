@@ -29,6 +29,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 MIGRATION_0003 = "0003_telemetry_live_columns"
 MIGRATION_0004 = "0004_collectors"
+MIGRATION_0005 = "0005_ingest_ledgers"
 
 # Re-exported so tests can adjust them without touching sql.py constants.
 BACKFILL_ROW_CAP = telemetry_sql.BACKFILL_ROW_CAP
@@ -163,4 +164,30 @@ def apply_0004(conn: sqlite3.Connection, error_cls) -> None:
     for _index, statement in telemetry_sql.COLLECTOR_INDEXES:
         conn.execute(statement)
     for _trigger, statement in telemetry_sql.AUDIT_TRIGGERS:    # append-only enforcement
+        conn.execute(statement)
+
+
+# --------------------------- migration 0005 --------------------------------
+
+def apply_0005(conn: sqlite3.Connection, error_cls) -> None:
+    """Create the ingest ledgers, collector status/coverage tables, their
+    indexes and the integrity triggers.
+
+    Everything is one transaction (opened by ``app.db``): a conflicting
+    pre-existing object, or any later failure, rolls back all of it and nothing
+    is recorded. Names are checked first so the message names OUR fixed object.
+    """
+    name = MIGRATION_0005
+    if not _object_exists(conn, "collectors"):               # 0004 must already be applied
+        raise error_cls(f"migration {name} failed: the collector registry is missing; "
+                        f"rolled back, nothing was recorded")
+    for object_name in telemetry_sql.LEDGER_OBJECT_NAMES:
+        if _object_exists(conn, object_name):
+            raise error_cls(f"migration {name} failed: existing object '{object_name}' conflicts "
+                            f"with the expected schema; rolled back, nothing was recorded")
+    for _table, statement in telemetry_sql.LEDGER_TABLES:
+        conn.execute(statement)
+    for _index, statement in telemetry_sql.LEDGER_INDEXES:
+        conn.execute(statement)
+    for _trigger, statement in telemetry_sql.LEDGER_TRIGGERS:
         conn.execute(statement)

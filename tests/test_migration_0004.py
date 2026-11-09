@@ -295,7 +295,7 @@ def test_audit_rows_cannot_be_overwritten_with_insert_or_replace(migrated):
 
 
 def test_audit_triggers_exist_with_fixed_messages(migrated):
-    assert trigger_names(migrated) == set(TRIGGER_NAMES) and len(TRIGGER_NAMES) == 3
+    assert set(TRIGGER_NAMES) <= trigger_names(migrated) and len(TRIGGER_NAMES) == 3
     for _name, statement in tsql.AUDIT_TRIGGERS:
         assert statement.count("'collector_audit is append-only'") == 1
         assert "NEW." not in statement.replace("NEW.id", "") and "OLD." not in statement
@@ -404,7 +404,7 @@ def test_interrupted_migration_rolls_back_and_a_rerun_completes(tmp_path, point_
     assert snapshot(path) == before and versions(path) == [1, 2, 3]
     assert trigger_names(path) == set()          # the triggers were rolled back too
     init_db()                                    # the normal entry point finishes the job
-    assert versions(path) == [1, 2, 3, 4] and trigger_names(path) == set(TRIGGER_NAMES)
+    assert versions(path)[:4] == [1, 2, 3, 4] and set(TRIGGER_NAMES) <= trigger_names(path)
     assert set(TABLES) <= {r[1] for r in snapshot(path) if r[0] == "table"}
 
 
@@ -422,7 +422,7 @@ def test_failure_midway_leaves_no_partial_registry(tmp_path, point_at, monkeypat
     assert snapshot(path) == before                # collectors/enrollments rolled back with it
     monkeypatch.setattr(tsql, "COLLECTOR_TABLES", original)      # fix it; db_path stays patched
     init_db()
-    assert versions(path) == [1, 2, 3, 4]
+    assert versions(path)[:4] == [1, 2, 3, 4]
 
 
 TRIGGER_NAMES = [name for name, _ in tsql.AUDIT_TRIGGERS]
@@ -462,7 +462,7 @@ def test_failure_while_creating_a_trigger_rolls_back_the_whole_registry(tmp_path
     assert snapshot(path) == before and versions(path) == [1, 2, 3]   # tables, indexes, 2 triggers undone
     monkeypatch.setattr(tsql, "AUDIT_TRIGGERS", original)
     init_db()
-    assert versions(path) == [1, 2, 3, 4] and trigger_names(path) == set(TRIGGER_NAMES)
+    assert versions(path)[:4] == [1, 2, 3, 4] and set(TRIGGER_NAMES) <= trigger_names(path)
 
 
 OBJECT_NAMES = [name for name, _ in tsql.COLLECTOR_TABLES] + [name for name, _ in tsql.COLLECTOR_INDEXES]

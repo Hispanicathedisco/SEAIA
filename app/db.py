@@ -350,6 +350,12 @@ def _apply_collector_registry(conn: sqlite3.Connection) -> None:
     telemetry_migrations.apply_0004(conn, MigrationError)
 
 
+def _apply_ingest_ledgers(conn: sqlite3.Connection) -> None:
+    # Ledger tables, indexes and integrity triggers, all in this migration's
+    # transaction: a conflict or failure rolls every one of them back.
+    telemetry_migrations.apply_0005(conn, MigrationError)
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -362,6 +368,7 @@ MIGRATIONS: Tuple[Migration, ...] = (
     Migration(2, "0002_investigation_failures", _apply_investigation_failures),
     Migration(3, telemetry_migrations.MIGRATION_0003, _apply_telemetry_live_columns),
     Migration(4, telemetry_migrations.MIGRATION_0004, _apply_collector_registry),
+    Migration(5, telemetry_migrations.MIGRATION_0005, _apply_ingest_ledgers),
 )
 
 
@@ -484,6 +491,29 @@ def current_schema_version() -> int:
     return state[-1].version if state else 0
 
 
+def pending_migrations(conn: sqlite3.Connection,
+                       migrations: Tuple[Migration, ...] = MIGRATIONS) -> Tuple[Migration, ...]:
+    """Migrations this code would still apply to the database behind ``conn``.
+
+    Strictly read-only: it only SELECTs, so it works on a ``mode=ro`` connection
+    and never creates ``schema_migrations``. A database that records migrations
+    this code does not know (newer code wrote it) or whose history differs from
+    this code's raises ``MigrationError``; nothing is ever applied here.
+    """
+    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                          "AND name = 'schema_migrations'").fetchone()
+    applied = []
+    if exists:
+        applied = [(row[0], row[1]) for row in conn.execute(
+            "SELECT version, name FROM schema_migrations ORDER BY version")]
+    known = [(m.version, m.name) for m in migrations]
+    if applied != known[:len(applied)]:
+        raise MigrationError(
+            "database migration state is unknown, newer than this "
+            "application, or inconsistent; nothing was changed")
+    return tuple(migrations[len(applied):])
+
+
 @contextmanager
 def connect():
     conn = sqlite3.connect(settings.db_path)
@@ -501,17 +531,25 @@ def insert_events(events: Iterable[Dict[str, Any]]) -> List[int]:
     ids: List[int] = []
     with connect() as conn:
         for e in events:
+            ts_text = (e["timestamp"].isoformat() if hasattr(e["timestamp"], "isoformat")
+                       else str(e["timestamp"]))
+            # Additive provenance for uploads: the same classification the migration
+            # back-fill uses (aware -> exact epoch, naive/unparseable -> NULL, never a
+            # guessed zone). The stored `ts` text is unchanged.
+            epoch_us, ts_zone = telemetry_migrations.classify_legacy_timestamp(ts_text)
             cur = conn.execute(
                 """INSERT INTO telemetry
                    (ts, host, event_id, event_type, process, pid, parent_pid,
-                    parent_process, command_line, username, dest_ip, dest_port)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    parent_process, command_line, username, dest_ip, dest_port,
+                    ts_epoch_us, ts_zone, ingest_source)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'upload')""",
                 (
-                    e["timestamp"].isoformat() if hasattr(e["timestamp"], "isoformat") else str(e["timestamp"]),
+                    ts_text,
                     e["host"], e["event_id"], e.get("event_type", "process"),
                     e.get("process"), e.get("pid"), e.get("parent_pid"),
                     e.get("parent_process"), e.get("command_line"),
                     e.get("user"), e.get("dest_ip"), e.get("dest_port"),
+                    epoch_us, ts_zone,
                 ),
             )
             ids.append(cur.lastrowid)
