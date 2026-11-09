@@ -52,12 +52,23 @@ class TlsMode(str, Enum):
     DISABLED = "disabled"   # plain HTTP (development only)
 
 
+class CollectorApi(str, Enum):
+    ENABLED = "enabled"     # the live-telemetry collector API is served
+    DISABLED = "disabled"   # the default: the API does not exist (404)
+
+
 ENV_NAMES = (
     "SEAIA_ENV", "SEAIA_USER", "SEAIA_PASS", "SEAIA_DB_PATH",
     "SEAIA_MAX_BODY_BYTES", "SEAIA_MAX_TOOL_CALLS", "SEAIA_RATE_LIMIT_PER_MINUTE",
     "SEAIA_HOST", "SEAIA_PORT", "SEAIA_SSL_CERT", "SEAIA_SSL_KEY",
     "SEAIA_TLS_MODE", "SEAIA_ALLOW_LOCAL_LLM_HTTP",
     "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "LLM_TIMEOUT_SECONDS",
+    # Live Windows telemetry (PM1, design 6.8). No legacy aliases exist for these.
+    "SEAIA_COLLECTOR_API", "SEAIA_COLLECTOR_MAX_BATCH_BYTES",
+    "SEAIA_COLLECTOR_MAX_BATCH_EVENTS", "SEAIA_COLLECTOR_RATE_PER_MINUTE",
+    "SEAIA_COLLECTOR_MAX_SKEW_SECONDS", "SEAIA_COLLECTOR_MAX_EVENT_AGE_HOURS",
+    "SEAIA_COLLECTOR_STALE_SECONDS", "SEAIA_COLLECTOR_ENROLL_TTL_MINUTES",
+    "SEAIA_COLLECTOR_ROTATION_GRACE_HOURS", "SEAIA_COLLECTOR_DETECTION_MAX_ATTEMPTS",
 )
 LEGACY_ENV_NAMES = ("GEMINI_API_KEY", "GEMINI_BASE_URL", "GEMINI_MODEL")
 
@@ -86,6 +97,27 @@ DEFAULT_TOOL_CALLS = 8
 RATE_LIMIT_RANGE = (1, 1_000)
 DEFAULT_RATE_LIMIT = 20
 PORT_RANGE = (1, 65_535)
+
+# Collector API (design 6.8; defaults are the approved initial values, D27).
+DEFAULT_COLLECTOR_API = CollectorApi.DISABLED
+COLLECTOR_BATCH_BYTES_RANGE = (4_096, 4_194_304)
+DEFAULT_COLLECTOR_BATCH_BYTES = 1_048_576
+COLLECTOR_BATCH_EVENTS_RANGE = (1, 1_000)
+DEFAULT_COLLECTOR_BATCH_EVENTS = 500
+COLLECTOR_RATE_RANGE = (1, 600)
+DEFAULT_COLLECTOR_RATE = 30
+COLLECTOR_SKEW_RANGE = (30, 3_600)
+DEFAULT_COLLECTOR_SKEW_SECONDS = 300
+COLLECTOR_EVENT_AGE_RANGE = (1, 720)
+DEFAULT_COLLECTOR_EVENT_AGE_HOURS = 168
+COLLECTOR_STALE_RANGE = (60, 86_400)
+DEFAULT_COLLECTOR_STALE_SECONDS = 600
+COLLECTOR_ENROLL_TTL_RANGE = (1, 60)
+DEFAULT_COLLECTOR_ENROLL_TTL_MINUTES = 15
+COLLECTOR_ROTATION_GRACE_RANGE = (0, 168)
+DEFAULT_COLLECTOR_ROTATION_GRACE_HOURS = 24
+COLLECTOR_DETECTION_ATTEMPTS_RANGE = (1, 20)
+DEFAULT_COLLECTOR_DETECTION_MAX_ATTEMPTS = 5
 
 MAX_USERNAME_CHARS = 64
 MAX_PASSWORD_CHARS = 256
@@ -203,6 +235,19 @@ def _parse_int(environ: Mapping[str, str], name: str, default: int,
     if not low <= value <= high:
         raise ConfigError(f"{name} must be a whole number between {low} and {high}")
     return value
+
+
+def _parse_collector_api(environ: Mapping[str, str]) -> CollectorApi:
+    """Unset means disabled. A supplied value must be exactly ``enabled`` or
+    ``disabled``: blank, whitespace, wrong case and anything else are errors."""
+    raw = environ.get("SEAIA_COLLECTOR_API")
+    if raw is None:
+        return DEFAULT_COLLECTOR_API
+    try:
+        return CollectorApi(raw)
+    except ValueError:
+        raise ConfigError(
+            "SEAIA_COLLECTOR_API must be exactly one of: enabled, disabled") from None
 
 
 def _parse_bool(environ: Mapping[str, str], name: str, default: bool) -> bool:
@@ -420,6 +465,17 @@ class Settings:
     llm_timeout_seconds: float
     allow_local_llm_http: bool
     deprecations: Tuple[str, ...] = ()
+    # Live-telemetry collector API (all defaults are the approved initial values).
+    collector_api: CollectorApi = DEFAULT_COLLECTOR_API
+    collector_max_batch_bytes: int = DEFAULT_COLLECTOR_BATCH_BYTES
+    collector_max_batch_events: int = DEFAULT_COLLECTOR_BATCH_EVENTS
+    collector_rate_per_minute: int = DEFAULT_COLLECTOR_RATE
+    collector_max_skew_seconds: int = DEFAULT_COLLECTOR_SKEW_SECONDS
+    collector_max_event_age_hours: int = DEFAULT_COLLECTOR_EVENT_AGE_HOURS
+    collector_stale_seconds: int = DEFAULT_COLLECTOR_STALE_SECONDS
+    collector_enroll_ttl_minutes: int = DEFAULT_COLLECTOR_ENROLL_TTL_MINUTES
+    collector_rotation_grace_hours: int = DEFAULT_COLLECTOR_ROTATION_GRACE_HOURS
+    collector_detection_max_attempts: int = DEFAULT_COLLECTOR_DETECTION_MAX_ATTEMPTS
 
     def __repr__(self) -> str:                      # secrets are never shown
         return (
@@ -427,6 +483,7 @@ class Settings:
             f"tls_mode={self.tls_mode.value}, db_path={self.db_path}, "
             f"max_body_bytes={self.max_body_bytes}, max_tool_calls={self.max_tool_calls}, "
             f"rate_limit_per_minute={self.rate_limit_per_minute}, "
+            f"collector_api={self.collector_api.value}, "
             f"llm_base_url={self.llm_base_url}, llm_model={self.llm_model or '<unset>'}, "
             f"llm_timeout_seconds={self.llm_timeout_seconds:g}, "
             f"seaia_user={'<explicit>' if self.seaia_user_explicit else '<default>'}, "
@@ -486,6 +543,34 @@ def load_settings(environ: Mapping[str, str]) -> Settings:
         llm_timeout_seconds=parse_timeout_seconds(environ.get("LLM_TIMEOUT_SECONDS")),
         allow_local_llm_http=_parse_bool(environ, "SEAIA_ALLOW_LOCAL_LLM_HTTP", False),
         deprecations=tuple(deprecations),
+        collector_api=_parse_collector_api(environ),
+        collector_max_batch_bytes=_parse_int(
+            environ, "SEAIA_COLLECTOR_MAX_BATCH_BYTES", DEFAULT_COLLECTOR_BATCH_BYTES,
+            COLLECTOR_BATCH_BYTES_RANGE),
+        collector_max_batch_events=_parse_int(
+            environ, "SEAIA_COLLECTOR_MAX_BATCH_EVENTS", DEFAULT_COLLECTOR_BATCH_EVENTS,
+            COLLECTOR_BATCH_EVENTS_RANGE),
+        collector_rate_per_minute=_parse_int(
+            environ, "SEAIA_COLLECTOR_RATE_PER_MINUTE", DEFAULT_COLLECTOR_RATE,
+            COLLECTOR_RATE_RANGE),
+        collector_max_skew_seconds=_parse_int(
+            environ, "SEAIA_COLLECTOR_MAX_SKEW_SECONDS", DEFAULT_COLLECTOR_SKEW_SECONDS,
+            COLLECTOR_SKEW_RANGE),
+        collector_max_event_age_hours=_parse_int(
+            environ, "SEAIA_COLLECTOR_MAX_EVENT_AGE_HOURS", DEFAULT_COLLECTOR_EVENT_AGE_HOURS,
+            COLLECTOR_EVENT_AGE_RANGE),
+        collector_stale_seconds=_parse_int(
+            environ, "SEAIA_COLLECTOR_STALE_SECONDS", DEFAULT_COLLECTOR_STALE_SECONDS,
+            COLLECTOR_STALE_RANGE),
+        collector_enroll_ttl_minutes=_parse_int(
+            environ, "SEAIA_COLLECTOR_ENROLL_TTL_MINUTES", DEFAULT_COLLECTOR_ENROLL_TTL_MINUTES,
+            COLLECTOR_ENROLL_TTL_RANGE),
+        collector_rotation_grace_hours=_parse_int(
+            environ, "SEAIA_COLLECTOR_ROTATION_GRACE_HOURS", DEFAULT_COLLECTOR_ROTATION_GRACE_HOURS,
+            COLLECTOR_ROTATION_GRACE_RANGE),
+        collector_detection_max_attempts=_parse_int(
+            environ, "SEAIA_COLLECTOR_DETECTION_MAX_ATTEMPTS",
+            DEFAULT_COLLECTOR_DETECTION_MAX_ATTEMPTS, COLLECTOR_DETECTION_ATTEMPTS_RANGE),
     )
 
 
@@ -564,6 +649,30 @@ def _validate_tls(s: Settings) -> list:
     return warnings
 
 
+def _validate_collector_api(s: Settings) -> None:
+    """Collector-API serving rules (design 6.8).
+
+    Always (whether or not the API is enabled):
+    * ``SEAIA_COLLECTOR_MAX_BATCH_BYTES`` must not exceed ``SEAIA_MAX_BODY_BYTES``, so a
+      configuration that could never accept its own largest batch is refused up front.
+
+    Only when ``SEAIA_COLLECTOR_API=enabled`` (bearer tokens and telemetry must not travel in
+    clear text beyond a local development listener):
+    * TLS mode ``direct`` or ``proxy``: accepted here (their own checks still run);
+    * TLS mode ``disabled``: only on a loopback bind AND outside production.
+    The transport restrictions change nothing about serving validation while the API is disabled."""
+    if s.collector_max_batch_bytes > s.max_body_bytes:
+        raise ConfigError(
+            "SEAIA_COLLECTOR_MAX_BATCH_BYTES must not exceed SEAIA_MAX_BODY_BYTES")
+    if s.collector_api is not CollectorApi.ENABLED:
+        return
+    if s.tls_mode is TlsMode.DISABLED and (
+            s.env is Environment.PRODUCTION or not is_loopback_host(s.host)):
+        raise ConfigError(
+            "SEAIA_COLLECTOR_API=enabled with SEAIA_TLS_MODE=disabled is only allowed "
+            "when SEAIA_HOST is a loopback address and SEAIA_ENV is not production")
+
+
 def validate_for_serving(s: Settings) -> Tuple[str, ...]:
     """Phase B: deployment checks. Raises ConfigError (variable names only).
 
@@ -572,6 +681,7 @@ def validate_for_serving(s: Settings) -> Tuple[str, ...]:
     """
     warnings = _validate_credentials(s)
     validate_llm_endpoint(s.llm_base_url, s.env, s.allow_local_llm_http)
+    _validate_collector_api(s)
     warnings.extend(_validate_tls(s))
     for message in warnings:
         logger.warning(message)

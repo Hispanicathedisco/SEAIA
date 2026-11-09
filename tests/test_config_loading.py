@@ -291,6 +291,16 @@ NUMERIC = [
     ("SEAIA_MAX_TOOL_CALLS", 1, 32, "max_tool_calls"),
     ("SEAIA_RATE_LIMIT_PER_MINUTE", 1, 1000, "rate_limit_per_minute"),
     ("SEAIA_PORT", 1, 65535, "port"),
+    # live-telemetry collector API settings (same strict parser)
+    ("SEAIA_COLLECTOR_MAX_BATCH_BYTES", 4096, 4194304, "collector_max_batch_bytes"),
+    ("SEAIA_COLLECTOR_MAX_BATCH_EVENTS", 1, 1000, "collector_max_batch_events"),
+    ("SEAIA_COLLECTOR_RATE_PER_MINUTE", 1, 600, "collector_rate_per_minute"),
+    ("SEAIA_COLLECTOR_MAX_SKEW_SECONDS", 30, 3600, "collector_max_skew_seconds"),
+    ("SEAIA_COLLECTOR_MAX_EVENT_AGE_HOURS", 1, 720, "collector_max_event_age_hours"),
+    ("SEAIA_COLLECTOR_STALE_SECONDS", 60, 86400, "collector_stale_seconds"),
+    ("SEAIA_COLLECTOR_ENROLL_TTL_MINUTES", 1, 60, "collector_enroll_ttl_minutes"),
+    ("SEAIA_COLLECTOR_ROTATION_GRACE_HOURS", 0, 168, "collector_rotation_grace_hours"),
+    ("SEAIA_COLLECTOR_DETECTION_MAX_ATTEMPTS", 1, 20, "collector_detection_max_attempts"),
 ]
 
 
@@ -738,3 +748,387 @@ def test_run_main_without_uvicorn_installed_is_a_clean_failure(tmp_path, monkeyp
     write_env(tmp_path, "SEAIA_ENV=development\nSEAIA_TLS_MODE=disabled\n")
     assert run.main(env_file=tmp_path / ".env", environ={}) == 2
     assert "uvicorn" in capsys.readouterr().err
+
+
+# ====================== live-telemetry collector API settings ======================
+
+COLLECTOR_DEFAULTS = {
+    "SEAIA_COLLECTOR_API": "disabled",
+    "SEAIA_COLLECTOR_MAX_BATCH_BYTES": "1048576",
+    "SEAIA_COLLECTOR_MAX_BATCH_EVENTS": "500",
+    "SEAIA_COLLECTOR_RATE_PER_MINUTE": "30",
+    "SEAIA_COLLECTOR_MAX_SKEW_SECONDS": "300",
+    "SEAIA_COLLECTOR_MAX_EVENT_AGE_HOURS": "168",
+    "SEAIA_COLLECTOR_STALE_SECONDS": "600",
+    "SEAIA_COLLECTOR_ENROLL_TTL_MINUTES": "15",
+    "SEAIA_COLLECTOR_ROTATION_GRACE_HOURS": "24",
+    "SEAIA_COLLECTOR_DETECTION_MAX_ATTEMPTS": "5",
+}
+COLLECTOR_ATTRS = {
+    "SEAIA_COLLECTOR_MAX_BATCH_BYTES": "collector_max_batch_bytes",
+    "SEAIA_COLLECTOR_MAX_BATCH_EVENTS": "collector_max_batch_events",
+    "SEAIA_COLLECTOR_RATE_PER_MINUTE": "collector_rate_per_minute",
+    "SEAIA_COLLECTOR_MAX_SKEW_SECONDS": "collector_max_skew_seconds",
+    "SEAIA_COLLECTOR_MAX_EVENT_AGE_HOURS": "collector_max_event_age_hours",
+    "SEAIA_COLLECTOR_STALE_SECONDS": "collector_stale_seconds",
+    "SEAIA_COLLECTOR_ENROLL_TTL_MINUTES": "collector_enroll_ttl_minutes",
+    "SEAIA_COLLECTOR_ROTATION_GRACE_HOURS": "collector_rotation_grace_hours",
+    "SEAIA_COLLECTOR_DETECTION_MAX_ATTEMPTS": "collector_detection_max_attempts",
+}
+
+
+def test_collector_defaults_are_exact_and_the_api_is_disabled():
+    s = load({})
+    assert s.collector_api is cfg.CollectorApi.DISABLED
+    for name, attr in COLLECTOR_ATTRS.items():
+        assert getattr(s, attr) == int(COLLECTOR_DEFAULTS[name]), name
+    assert (s.collector_max_batch_bytes, s.collector_max_batch_events, s.collector_rate_per_minute,
+            s.collector_max_skew_seconds, s.collector_max_event_age_hours, s.collector_stale_seconds,
+            s.collector_enroll_ttl_minutes, s.collector_rotation_grace_hours,
+            s.collector_detection_max_attempts) == (1048576, 500, 30, 300, 168, 600, 15, 24, 5)
+
+
+def test_the_defaults_are_the_same_in_every_environment():
+    for env in ("development", "test", "production"):
+        s = load({"SEAIA_ENV": env})
+        assert s.collector_api is cfg.CollectorApi.DISABLED and s.collector_max_batch_events == 500
+
+
+def test_all_ten_collector_names_exist_exactly_once():
+    names = [n for n in cfg.ENV_NAMES if n.startswith("SEAIA_COLLECTOR_")]
+    assert sorted(names) == sorted(COLLECTOR_DEFAULTS) and len(names) == 10
+    assert len(set(cfg.ENV_NAMES)) == len(cfg.ENV_NAMES)
+
+
+def test_collector_ranges_are_pinned():
+    assert cfg.COLLECTOR_BATCH_BYTES_RANGE == (4096, 4194304)
+    assert cfg.COLLECTOR_BATCH_EVENTS_RANGE == (1, 1000)
+    assert cfg.COLLECTOR_RATE_RANGE == (1, 600)
+    assert cfg.COLLECTOR_SKEW_RANGE == (30, 3600)
+    assert cfg.COLLECTOR_EVENT_AGE_RANGE == (1, 720)
+    assert cfg.COLLECTOR_STALE_RANGE == (60, 86400)
+    assert cfg.COLLECTOR_ENROLL_TTL_RANGE == (1, 60)
+    assert cfg.COLLECTOR_ROTATION_GRACE_RANGE == (0, 168)
+    assert cfg.COLLECTOR_DETECTION_ATTEMPTS_RANGE == (1, 20)
+
+
+@pytest.mark.parametrize("name,attr", sorted(COLLECTOR_ATTRS.items()))
+def test_a_bad_collector_value_is_an_error_in_every_environment_and_names_only_the_variable(name, attr):
+    for env in ("development", "test", "production"):
+        for bad in ("", " ", "-1", "+1", "1.0", "0x10", "1_0", "\u0661\u0662", "ten", "99999999999999999999",
+                    "5\n", " 5"):
+            with pytest.raises(ConfigError) as info:
+                load({"SEAIA_ENV": env, name: bad})
+            assert name in str(info.value)
+
+
+@pytest.mark.parametrize("name,low,high,attr", [n for n in NUMERIC if n[0].startswith("SEAIA_COLLECTOR_")])
+def test_one_step_outside_each_collector_range_is_rejected_and_the_edges_are_accepted(name, low, high, attr):
+    assert getattr(load({name: str(low)}), attr) == low
+    assert getattr(load({name: str(high)}), attr) == high
+    with pytest.raises(ConfigError):
+        load({name: str(high + 1)})
+    if low > 0:
+        with pytest.raises(ConfigError):
+            load({name: str(low - 1)})
+    else:
+        with pytest.raises(ConfigError):
+            load({name: "-1"})
+
+
+def test_a_collector_setting_is_never_defaulted_after_an_explicit_invalid_value():
+    # a good value elsewhere does not rescue it, and the other settings still parse
+    env = {"SEAIA_COLLECTOR_RATE_PER_MINUTE": "601", "SEAIA_COLLECTOR_MAX_BATCH_EVENTS": "10"}
+    with pytest.raises(ConfigError) as info:
+        load(env)
+    assert "SEAIA_COLLECTOR_RATE_PER_MINUTE" in str(info.value)
+    assert load({"SEAIA_COLLECTOR_MAX_BATCH_EVENTS": "10"}).collector_max_batch_events == 10
+
+
+@pytest.mark.parametrize("value,expected", [("enabled", cfg.CollectorApi.ENABLED),
+                                            ("disabled", cfg.CollectorApi.DISABLED)])
+def test_collector_api_accepts_exactly_two_values(value, expected):
+    assert load({"SEAIA_COLLECTOR_API": value}).collector_api is expected
+
+
+@pytest.mark.parametrize("value", ["", " ", "Enabled", "ENABLED", "Disabled", "DISABLED", "enabled ",
+                                   " enabled", "enable", "disable", "true", "false", "1", "0", "on",
+                                   "off", "yes", "no", "enabled\n", "\u0435nabled", "none", "auto"])
+def test_collector_api_rejects_every_other_value_with_no_fallback(value):
+    for env in ("development", "test", "production"):
+        with pytest.raises(ConfigError) as info:
+            load({"SEAIA_ENV": env, "SEAIA_COLLECTOR_API": value})
+        assert "SEAIA_COLLECTOR_API" in str(info.value)
+
+
+def test_no_new_fallback_aliases_exist():
+    assert cfg.LEGACY_ENV_NAMES == ("GEMINI_API_KEY", "GEMINI_BASE_URL", "GEMINI_MODEL")
+    ignored = {"COLLECTOR_API": "enabled", "SEAIA_COLLECTOR_ENABLED": "true", "SEAIA_COLLECTOR": "enabled",
+               "SEAIA_COLLECTOR_MAX_BATCH": "1", "COLLECTOR_MAX_BATCH_BYTES": "1",
+               "SEAIA_TELEMETRY_API": "enabled", "SEAIA_COLLECTORS_API": "enabled"}
+    s = load(ignored)                                    # unknown names are simply not read
+    assert s.collector_api is cfg.CollectorApi.DISABLED and s.collector_max_batch_bytes == 1048576
+    for name in ignored:
+        assert name not in envfile.ALLOWED_NAMES and name not in cfg.ENV_NAMES
+    assert not [n for n in envfile.ALLOWED_NAMES if "COLLECTOR" in n and not n.startswith("SEAIA_COLLECTOR_")]
+
+
+def test_env_names_and_allowed_names_stay_synchronized_with_the_collector_names():
+    assert set(cfg.ENV_NAMES) | set(cfg.LEGACY_ENV_NAMES) == set(envfile.ALLOWED_NAMES)
+    assert set(COLLECTOR_DEFAULTS) <= set(envfile.ALLOWED_NAMES)
+    assert len(envfile.ALLOWED_NAMES) == len(cfg.ENV_NAMES) + len(cfg.LEGACY_ENV_NAMES)
+
+
+def test_envfile_loads_collector_names_without_overriding_the_process(tmp_path):
+    path = write_env(tmp_path, "SEAIA_COLLECTOR_API=enabled\nSEAIA_COLLECTOR_RATE_PER_MINUTE=45\n"
+                               "SEAIA_COLLECTOR_STALE_SECONDS=120\n")
+    target = {"SEAIA_COLLECTOR_STALE_SECONDS": "999"}
+    applied = envfile.load_env_file(path, target)
+    assert applied == ("SEAIA_COLLECTOR_API", "SEAIA_COLLECTOR_RATE_PER_MINUTE")
+    assert target["SEAIA_COLLECTOR_STALE_SECONDS"] == "999"
+    s = load(target)
+    assert s.collector_api is cfg.CollectorApi.ENABLED and s.collector_rate_per_minute == 45
+    assert s.collector_stale_seconds == 999
+
+
+def test_envfile_still_refuses_unknown_collector_looking_names(tmp_path):
+    for name in ("SEAIA_COLLECTOR_ENABLED", "COLLECTOR_API", "SEAIA_COLLECTOR_TOKEN"):
+        path = write_env(tmp_path, f"{name}=x\n")
+        with pytest.raises(envfile.EnvFileError) as info:
+            envfile.load_env_file(path, {})
+        assert name in str(info.value)
+
+
+def test_settings_repr_shows_the_api_mode_but_still_no_secrets():
+    s = load(prod(SEAIA_COLLECTOR_API="enabled", LLM_API_KEY=SENT_KEY))
+    for rendered in (repr(s), str(s)):
+        assert "collector_api=enabled" in rendered
+        assert SENT_PASS not in rendered and SENT_KEY not in rendered
+
+
+# ---------------------- serving validation: the full matrix ----------------------
+
+def matrix_expectation(api, env, tls, host):
+    """The documented outcome, written independently of the implementation.
+
+    Existing rules (apply with the API on or off): production refuses plain HTTP; proxy needs a
+    loopback bind; direct needs readable files (supplied below); test mode skips TLS checks.
+    New transport rule (API enabled only): TLS 'disabled' needs a loopback bind AND a non-production
+    env. (The batch/body size rule applies in every mode and is exercised separately; the defaults
+    used here satisfy it.)"""
+    loopback = host in ("127.0.0.1", "::1", "localhost")
+    existing_ok = True
+    if env != "test":
+        if tls == "disabled" and env == "production":
+            existing_ok = False
+        if tls == "proxy" and not loopback:
+            existing_ok = False
+    collector_ok = True
+    if api == "enabled" and tls == "disabled" and (env == "production" or not loopback):
+        collector_ok = False
+    return existing_ok and collector_ok
+
+
+@pytest.mark.parametrize("api", ["disabled", "enabled"])
+@pytest.mark.parametrize("env", ["production", "development", "test"])
+@pytest.mark.parametrize("tls", ["direct", "proxy", "disabled"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost", "10.9.9.9", "0.0.0.0", "example.com"])
+def test_complete_collector_and_tls_validation_matrix(tmp_path, api, env, tls, host):
+    cert, key = make_tls_files(tmp_path)
+    environ = {"SEAIA_ENV": env, "SEAIA_USER": SENT_USER, "SEAIA_PASS": SENT_PASS,
+               "SEAIA_TLS_MODE": tls, "SEAIA_HOST": host, "SEAIA_SSL_CERT": cert,
+               "SEAIA_SSL_KEY": key, "SEAIA_COLLECTOR_API": api}
+    if matrix_expectation(api, env, tls, host):
+        warnings = serve(environ)
+        assert isinstance(warnings, tuple)
+    else:
+        with pytest.raises(ConfigError) as info:
+            serve(environ)
+        text = str(info.value) + repr(info.value)
+        assert SENT_PASS not in text and SENT_USER not in text
+
+
+@pytest.mark.parametrize("env", ["production", "development", "test"])
+@pytest.mark.parametrize("tls", ["direct", "proxy", "disabled"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "10.9.9.9"])
+def test_a_disabled_collector_api_changes_nothing_about_existing_validation(tmp_path, env, tls, host):
+    cert, key = make_tls_files(tmp_path)
+    base = {"SEAIA_ENV": env, "SEAIA_USER": SENT_USER, "SEAIA_PASS": SENT_PASS, "SEAIA_TLS_MODE": tls,
+            "SEAIA_HOST": host, "SEAIA_SSL_CERT": cert, "SEAIA_SSL_KEY": key}
+    explicit = dict(base, SEAIA_COLLECTOR_API="disabled")
+
+    def outcome(environ):
+        try:
+            return ("ok", serve(environ))
+        except ConfigError as exc:
+            return ("error", str(exc))
+
+    assert outcome(base) == outcome(explicit)                 # same result, same warnings, same message
+
+
+def test_the_explicit_acceptance_and_rejection_cases():
+    ok = [
+        prod(SEAIA_COLLECTOR_API="enabled", SEAIA_TLS_MODE="proxy"),
+        {"SEAIA_ENV": "development", "SEAIA_COLLECTOR_API": "enabled", "SEAIA_TLS_MODE": "disabled",
+         "SEAIA_HOST": "127.0.0.1"},
+        {"SEAIA_ENV": "development", "SEAIA_COLLECTOR_API": "enabled", "SEAIA_TLS_MODE": "disabled",
+         "SEAIA_HOST": "::1"},
+        {"SEAIA_ENV": "test", "SEAIA_COLLECTOR_API": "enabled", "SEAIA_TLS_MODE": "disabled",
+         "SEAIA_HOST": "localhost"},
+    ]
+    for environ in ok:
+        assert serve(environ) is not None
+    bad = [
+        prod(SEAIA_COLLECTOR_API="enabled", SEAIA_TLS_MODE="disabled", SEAIA_HOST="127.0.0.1"),
+        {"SEAIA_ENV": "development", "SEAIA_COLLECTOR_API": "enabled", "SEAIA_TLS_MODE": "disabled",
+         "SEAIA_HOST": "0.0.0.0"},
+        {"SEAIA_ENV": "development", "SEAIA_COLLECTOR_API": "enabled", "SEAIA_TLS_MODE": "disabled",
+         "SEAIA_HOST": "192.168.1.5"},
+        {"SEAIA_ENV": "test", "SEAIA_COLLECTOR_API": "enabled", "SEAIA_TLS_MODE": "disabled",
+         "SEAIA_HOST": "10.0.0.1"},
+        {"SEAIA_ENV": "development", "SEAIA_COLLECTOR_API": "enabled", "SEAIA_TLS_MODE": "proxy",
+         "SEAIA_HOST": "10.0.0.1"},
+    ]
+    for environ in bad:
+        with pytest.raises(ConfigError):
+            serve(environ)
+
+
+def test_the_collector_tls_error_names_variables_not_values():
+    with pytest.raises(ConfigError) as info:
+        serve({"SEAIA_ENV": "development", "SEAIA_COLLECTOR_API": "enabled",
+               "SEAIA_TLS_MODE": "disabled", "SEAIA_HOST": "203.0.113.77"})
+    text = str(info.value)
+    assert "SEAIA_COLLECTOR_API" in text and "SEAIA_TLS_MODE" in text and "203.0.113.77" not in text
+
+
+def test_direct_and_proxy_tls_are_accepted_when_enabled(tmp_path):
+    cert, key = make_tls_files(tmp_path)
+    assert serve(prod(SEAIA_COLLECTOR_API="enabled", SEAIA_TLS_MODE="direct", SEAIA_SSL_CERT=cert,
+                      SEAIA_SSL_KEY=key)) is not None
+    assert serve(prod(SEAIA_COLLECTOR_API="enabled", SEAIA_TLS_MODE="proxy")) is not None
+    with pytest.raises(ConfigError):                                # direct still needs its files
+        serve(prod(SEAIA_COLLECTOR_API="enabled", SEAIA_TLS_MODE="direct",
+                   SEAIA_SSL_CERT=str(tmp_path / "missing.pem"), SEAIA_SSL_KEY=key))
+
+
+def test_production_still_refuses_plain_http_with_or_without_the_collector_api():
+    for api in ("disabled", "enabled"):
+        with pytest.raises(ConfigError):
+            serve(prod(SEAIA_TLS_MODE="disabled", SEAIA_HOST="127.0.0.1", SEAIA_COLLECTOR_API=api))
+
+
+# --------------------------- batch size versus body size ---------------------------
+
+@pytest.mark.parametrize("api", ["enabled", "disabled", None])        # None = unset (the default)
+def test_equal_batch_and_body_sizes_are_accepted_with_the_api_enabled_or_disabled(api):
+    extra = {} if api is None else {"SEAIA_COLLECTOR_API": api}
+    for size in ("4096", "1048576", "4194304"):
+        assert serve(prod(SEAIA_MAX_BODY_BYTES=size, SEAIA_COLLECTOR_MAX_BATCH_BYTES=size, **extra)) is not None
+    assert serve(prod(SEAIA_MAX_BODY_BYTES="16777216", SEAIA_COLLECTOR_MAX_BATCH_BYTES="4194304",
+                      **extra)) is not None
+
+
+@pytest.mark.parametrize("api", ["enabled", "disabled", None])
+@pytest.mark.parametrize("env", ["production", "development", "test"])
+def test_batch_larger_than_body_is_rejected_with_the_api_enabled_or_disabled(api, env):
+    extra = {} if api is None else {"SEAIA_COLLECTOR_API": api}
+    base = prod(**extra) if env == "production" else {"SEAIA_ENV": env, "SEAIA_TLS_MODE": "proxy", **extra}
+    for body, batch in (("4096", "4097"), ("1024", "1048576"), ("1048576", "1048577"),
+                        ("5000", "4194304")):
+        environ = {**base, "SEAIA_MAX_BODY_BYTES": body, "SEAIA_COLLECTOR_MAX_BATCH_BYTES": batch}
+        s = load(environ)                                  # loading alone is still fine (serving rule)
+        assert s.collector_max_batch_bytes > s.max_body_bytes
+        with pytest.raises(ConfigError) as info:
+            validate_for_serving(s)
+        text = str(info.value)
+        assert "SEAIA_COLLECTOR_MAX_BATCH_BYTES" in text and "SEAIA_MAX_BODY_BYTES" in text
+        assert SENT_PASS not in text and SENT_USER not in text
+
+
+def test_the_default_batch_size_does_not_fit_a_small_body_cap_even_while_disabled():
+    # 1 MiB default batch size vs the 1 KiB minimum body cap: refused whatever the API mode
+    with pytest.raises(ConfigError) as info:
+        serve(prod(SEAIA_MAX_BODY_BYTES="1024"))
+    assert "SEAIA_COLLECTOR_MAX_BATCH_BYTES" in str(info.value)
+    assert serve(prod(SEAIA_MAX_BODY_BYTES="4096", SEAIA_COLLECTOR_MAX_BATCH_BYTES="4096")) is not None
+
+
+def test_the_default_batch_size_fits_the_default_body_cap():
+    s = load({})
+    assert s.collector_max_batch_bytes <= s.max_body_bytes
+    for api in ("enabled", "disabled"):
+        assert serve(prod(SEAIA_COLLECTOR_API=api)) is not None
+
+
+def test_the_invariant_is_checked_by_validate_for_serving_not_by_loading():
+    s = load(prod(SEAIA_MAX_BODY_BYTES="4096", SEAIA_COLLECTOR_MAX_BATCH_BYTES="8192"))
+    assert (s.max_body_bytes, s.collector_max_batch_bytes) == (4096, 8192)
+    with pytest.raises(ConfigError):
+        validate_for_serving(s)
+
+
+def test_only_the_transport_rules_depend_on_the_api_mode_the_size_rule_does_not(tmp_path):
+    oversized = {"SEAIA_MAX_BODY_BYTES": "4096", "SEAIA_COLLECTOR_MAX_BATCH_BYTES": "8192"}
+    for api in ("enabled", "disabled"):
+        with pytest.raises(ConfigError):
+            serve(prod(SEAIA_COLLECTOR_API=api, **oversized))
+    # the plain-HTTP-on-loopback allowance exists only for an enabled API in development...
+    dev = {"SEAIA_ENV": "development", "SEAIA_TLS_MODE": "disabled", "SEAIA_HOST": "127.0.0.1"}
+    assert serve({**dev, "SEAIA_COLLECTOR_API": "enabled"}) is not None
+    # ...and a public bind is refused only when the API is enabled (existing rules allow it otherwise)
+    public = {**dev, "SEAIA_HOST": "0.0.0.0"}
+    assert serve({**public, "SEAIA_COLLECTOR_API": "disabled"}) is not None
+    with pytest.raises(ConfigError):
+        serve({**public, "SEAIA_COLLECTOR_API": "enabled"})
+
+
+# ---------------------------- startup order is preserved ----------------------------
+
+def test_run_py_still_loads_the_file_then_settings_then_validates_before_serving():
+    import ast
+    source = (REPO / "run.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    order = {}
+    for node in ast.walk(main):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", None)
+            if name in ("load_env_file", "load_settings", "validate_for_serving", "run"):
+                order.setdefault(name, node.lineno)
+    assert set(order) == {"load_env_file", "load_settings", "validate_for_serving", "run"}
+    assert order["load_env_file"] < order["load_settings"] < order["validate_for_serving"] < order["run"]
+    assert "init_db" not in source and "FastAPI" not in source and "collector" not in source.lower()
+
+
+def test_run_py_refuses_a_bad_collector_setting_before_importing_uvicorn(tmp_path, monkeypatch, capsys):
+    run = import_run()
+    (tmp_path / ".env").write_text("SEAIA_ENV=development\nSEAIA_TLS_MODE=disabled\n"
+                                   "SEAIA_COLLECTOR_RATE_PER_MINUTE=601\n")
+    started = []
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda **kw: started.append(kw)))
+    assert run.main(env_file=tmp_path / ".env", environ={}) == 2
+    assert started == []
+    assert "SEAIA_COLLECTOR_RATE_PER_MINUTE" in capsys.readouterr().err
+
+
+def test_run_py_refuses_enabled_collector_api_with_plain_http_on_a_public_bind(tmp_path, monkeypatch, capsys):
+    run = import_run()
+    (tmp_path / ".env").write_text("SEAIA_ENV=development\nSEAIA_TLS_MODE=disabled\nSEAIA_HOST=0.0.0.0\n"
+                                   "SEAIA_COLLECTOR_API=enabled\n")
+    started = []
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda **kw: started.append(kw)))
+    assert run.main(env_file=tmp_path / ".env", environ={}) == 2
+    assert started == [] and "SEAIA_COLLECTOR_API" in capsys.readouterr().err
+
+
+def test_importing_config_with_the_collector_api_enabled_builds_no_server_or_database(run_python):
+    code = ("import os; os.environ['SEAIA_COLLECTOR_API'] = 'enabled'\n"
+            "import sys, app.config as c\n"
+            "assert c.settings.collector_api.value == 'enabled'\n"
+            "assert 'fastapi' not in sys.modules and 'app.db' not in sys.modules and 'app.main' not in sys.modules\n"
+            "print('OK')")
+    result = run_python(code)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

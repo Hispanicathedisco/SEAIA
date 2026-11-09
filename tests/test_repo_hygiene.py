@@ -48,6 +48,54 @@ def test_env_example_documents_every_neutral_setting_and_no_legacy_name():
     assert names <= envfile.ALLOWED_NAMES
 
 
+COLLECTOR_EXAMPLE_DEFAULTS = {
+    "SEAIA_COLLECTOR_API": "disabled",
+    "SEAIA_COLLECTOR_MAX_BATCH_BYTES": "1048576",
+    "SEAIA_COLLECTOR_MAX_BATCH_EVENTS": "500",
+    "SEAIA_COLLECTOR_RATE_PER_MINUTE": "30",
+    "SEAIA_COLLECTOR_MAX_SKEW_SECONDS": "300",
+    "SEAIA_COLLECTOR_MAX_EVENT_AGE_HOURS": "168",
+    "SEAIA_COLLECTOR_STALE_SECONDS": "600",
+    "SEAIA_COLLECTOR_ENROLL_TTL_MINUTES": "15",
+    "SEAIA_COLLECTOR_ROTATION_GRACE_HOURS": "24",
+    "SEAIA_COLLECTOR_DETECTION_MAX_ATTEMPTS": "5",
+}
+
+
+def test_env_example_documents_all_ten_collector_settings_with_the_approved_defaults():
+    values = example_values()
+    for name, expected in COLLECTOR_EXAMPLE_DEFAULTS.items():
+        assert values[name] == expected, name
+        assert name in cfg.ENV_NAMES and name in envfile.ALLOWED_NAMES
+    assert {n for n in values if n.startswith("SEAIA_COLLECTOR_")} == set(COLLECTOR_EXAMPLE_DEFAULTS)
+
+
+def test_env_example_keeps_the_collector_api_disabled_and_matches_the_parsed_defaults():
+    settings = cfg.load_settings(dict(example_values()))
+    assert settings.collector_api is cfg.CollectorApi.DISABLED
+    fresh = cfg.load_settings({})
+    for attr in ("collector_max_batch_bytes", "collector_max_batch_events", "collector_rate_per_minute",
+                 "collector_max_skew_seconds", "collector_max_event_age_hours", "collector_stale_seconds",
+                 "collector_enroll_ttl_minutes", "collector_rotation_grace_hours",
+                 "collector_detection_max_attempts"):
+        assert getattr(settings, attr) == getattr(fresh, attr), attr
+
+
+def test_env_example_collector_values_are_strict_plain_numbers_in_range():
+    import re
+    values = example_values()
+    for name, value in values.items():
+        if name.startswith("SEAIA_COLLECTOR_") and name != "SEAIA_COLLECTOR_API":
+            assert re.fullmatch(r"[0-9]+", value), name
+
+
+def test_env_example_collector_comments_do_not_leak_into_values():
+    text = EXAMPLE.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if line.startswith("SEAIA_COLLECTOR_"):
+            assert "#" not in line and line == line.strip(), line
+
+
 def test_env_example_is_a_safe_development_configuration():
     values = example_values()
     assert values["SEAIA_ENV"] == "development"
