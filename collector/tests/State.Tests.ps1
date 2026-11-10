@@ -19,6 +19,23 @@ BeforeAll {
 
 Describe 'Task 21 collector state journal' {
 
+BeforeAll {
+    function New-TestFile([string]$Path, [string]$Text) {
+        $directory = [System.IO.Path]::GetDirectoryName($Path)
+        [void][System.IO.Directory]::CreateDirectory($directory)
+        [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+    }
+
+    function Add-TestLocalRejections {
+        $fixture = Join-Path (Join-Path $script:Collector 'fixtures\queue') 'oversized-page.local-rejections.json'
+        foreach ($record in @(ConvertFrom-Json ([System.IO.File]::ReadAllText($fixture)))) {
+            [void](Write-SeaiaLocalRejection -LedgerPath $script:Ledger -CounterPath $script:Counter -Channel $record.channel `
+                -SourceRecordId $record.source_record_id -Field $record.field -OriginalChars $record.original_chars `
+                -OriginalBytes $record.original_bytes -ValueSha256 $record.value_sha256 -Timestamp '2026-11-10T14:04:30Z')
+        }
+    }
+}
+
 BeforeEach {
     $script:Root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
     [void][System.IO.Directory]::CreateDirectory($script:Root)
@@ -27,20 +44,6 @@ BeforeEach {
     $script:Counter = Join-Path $script:Root 'state\counters.json'
     $script:Queue = Join-Path $script:Root 'queue\7-batch-state-test-0001.batch'
     $script:AckPath = Join-Path $script:Root 'acks\batch-state-test-0001.ack'
-}
-
-function New-TestFile([string]$Path, [string]$Text) {
-    $directory = [System.IO.Path]::GetDirectoryName($Path)
-    [void][System.IO.Directory]::CreateDirectory($directory)
-    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
-}
-
-function Add-TestLocalRejections {
-    foreach ($record in @(ConvertFrom-Json ([System.IO.File]::ReadAllText((Join-Path (Join-Path $script:Collector 'fixtures\queue') 'oversized-page.local-rejections.json'))))) {
-        [void](Write-SeaiaLocalRejection -LedgerPath $script:Ledger -CounterPath $script:Counter -Channel $record.channel `
-            -SourceRecordId $record.source_record_id -Field $record.field -OriginalChars $record.original_chars `
-            -OriginalBytes $record.original_bytes -ValueSha256 $record.value_sha256 -Timestamp '2026-11-10T14:04:30Z')
-    }
 }
 
 Describe 'checkpoint integrity and monotonic local positions' {

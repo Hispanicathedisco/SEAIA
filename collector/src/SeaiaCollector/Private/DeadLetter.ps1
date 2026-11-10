@@ -34,6 +34,15 @@ function Invoke-SeaiaLedgerRotation {
         if ([System.IO.File]::Exists($destination)) { [System.IO.File]::Delete($destination) }
         if ([System.IO.File]::Exists($source)) { [System.IO.File]::Move($source, $destination) }
     }
+    $directory = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Path))
+    $prefix = [System.IO.Path]::GetFileName($Path) + '.'
+    foreach ($candidate in [System.IO.Directory]::GetFiles($directory, ($prefix + '*'))) {
+        $suffix = [System.IO.Path]::GetFileName($candidate).Replace($prefix, '')
+        $numberValue = 0
+        if ([int]::TryParse($suffix, [ref]$numberValue) -and $numberValue -gt $script:SeaiaLedgerBackups) {
+            [System.IO.File]::Delete($candidate)
+        }
+    }
 }
 
 function Add-SeaiaLedgerRecord {
