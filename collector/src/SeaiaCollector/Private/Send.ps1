@@ -79,9 +79,10 @@ function Read-SeaiaHeartbeatResponse {
     if ($response.ok -isnot [bool] -or
         -not $response.ok -or $response.api_version -isnot [int] -or $response.api_version -ne 1 -or
         $response.server_time -isnot [string]) { throw 'heartbeat_response_invalid' }
+    if (-not [regex]::IsMatch($response.server_time, '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$')) { throw 'heartbeat_response_invalid' }
     $parsed = [datetimeoffset]::MinValue
-    if (-not [datetimeoffset]::TryParseExact($response.server_time, @('yyyy-MM-ddTHH:mm:ssZ','yyyy-MM-ddTHH:mm:ss.ffffffZ'),
-        [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) { throw 'heartbeat_response_invalid' }
+    if (-not [datetimeoffset]::TryParse($response.server_time, [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed)) { throw 'heartbeat_response_invalid' }
     return [pscustomobject]@{ ok=$true; server_time=$response.server_time; api_version=1 }
 }
 

@@ -2,7 +2,10 @@
 
 function Test-SeaiaLoopbackHost {
     param([Parameter(Mandatory = $true)][string]$HostName)
-    return $HostName -ieq 'localhost' -or $HostName -eq '127.0.0.1' -or $HostName -eq '[::1]' -or $HostName -eq '::1'
+    if ($HostName -ieq 'localhost') { return $true }
+    $candidate = $HostName.Trim('[',']')
+    $address = $null
+    return [Net.IPAddress]::TryParse($candidate, [ref]$address) -and [Net.IPAddress]::IsLoopback($address)
 }
 
 function Resolve-SeaiaServerUri {

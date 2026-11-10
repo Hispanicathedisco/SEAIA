@@ -61,8 +61,12 @@ Describe 'Task 23 sender, TLS, enrollment and config' {
             try { $script:pin = ([BitConverter]::ToString($sha.ComputeHash($script:raw))).Replace('-','') }
             finally { $sha.Dispose() }
         }
-        It 'accepts an ordinarily trusted valid certificate' { (Test-SeaiaCertificateTrust $cert $true $true $null) | Should -BeTrue }
-        It 'refuses a hostname mismatch' { (Test-SeaiaCertificateTrust $cert $true $false $null) | Should -BeFalse }
+        It 'accepts an ordinarily trusted valid certificate' {
+            (Test-SeaiaCertificateTrust -Certificate $cert -ChainTrusted $true -HostnameValid $true -ExpectedSha256 $null) | Should -BeTrue
+        }
+        It 'refuses a hostname mismatch' {
+            (Test-SeaiaCertificateTrust -Certificate $cert -ChainTrusted $true -HostnameValid $false -ExpectedSha256 $null) | Should -BeFalse
+        }
         It 'refuses an expired certificate' {
             $cert.NotAfter = [datetime]::UtcNow.AddMinutes(-1)
             (Test-SeaiaCertificateTrust $cert $true $true $null) | Should -BeFalse
