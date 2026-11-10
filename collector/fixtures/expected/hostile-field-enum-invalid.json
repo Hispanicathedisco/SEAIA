@@ -1,0 +1,1 @@
+{"base":"sysmon-03-network-outbound","code":"invalid_enum","field":"protocol","outcome":"rejected","source":{"kind":"data","name":"Protocol"}}

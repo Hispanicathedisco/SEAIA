@@ -290,7 +290,20 @@ def load_expected(stem):
     return json.loads((EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8"))
 
 
-STEMS = stems(EVENTS_DIR, ".xml")
+ALL_STEMS = stems(EVENTS_DIR, ".xml")
+# Task 19C categories are encoded in the stem prefix. REJECTED_* fixtures have NO expected event, only a
+# rejection result; everything else has exactly one expected normalized event.
+REJECTED_PREFIXES = ("hostile-xml-", "hostile-field-", "boundary-over-", "page-oversized-")
+SPECIAL_PREFIXES = REJECTED_PREFIXES + ("hostile-inert-", "boundary-ok-", "script-")
+STEMS = [s for s in ALL_STEMS if not s.startswith(SPECIAL_PREFIXES)]        # the design 4.4 matrix (Task 19B)
+EVENT_STEMS = [s for s in ALL_STEMS if not s.startswith(REJECTED_PREFIXES)]  # fixtures that yield an event
+REJECTED_STEMS = [s for s in ALL_STEMS if s.startswith(REJECTED_PREFIXES)]
+OPTIN_STEMS = [s for s in ALL_STEMS if s.startswith("script-")]              # each has a second, opt-in expectation
+
+
+def expected_stems():
+    return sorted(p.name[: -len(".json")] for p in EXPECTED_DIR.iterdir()
+                  if p.is_file() and not p.name.endswith(".optin.json"))
 
 
 def xml_facts(stem):
@@ -311,7 +324,8 @@ def test_there_is_one_xml_fixture_per_expected_json_and_no_strays():
     assert STEMS and len(STEMS) == len(set(STEMS))
     assert all(p.suffix == ".xml" for p in EVENTS_DIR.iterdir() if p.is_file())
     assert all(p.suffix == ".json" for p in EXPECTED_DIR.iterdir() if p.is_file())
-    assert stems(EXPECTED_DIR, ".json") == STEMS
+    assert expected_stems() == ALL_STEMS
+    assert sorted(p.name[: -len(".optin.json")] for p in EXPECTED_DIR.glob("*.optin.json")) == OPTIN_STEMS
     assert not [p for p in EVENTS_DIR.iterdir() if p.is_dir()] and not [p for p in EXPECTED_DIR.iterdir() if p.is_dir()]
 
 
@@ -351,7 +365,7 @@ def test_the_older_sysmon_schema_fixture_differs_only_where_field_placement_diff
     assert "ParentProcessGuid" not in old_names and "ParentUser" not in old_names
 
 
-@pytest.mark.parametrize("stem", STEMS)
+@pytest.mark.parametrize("stem", EVENT_STEMS)
 def test_expected_json_is_canonical_contract_only_and_free_of_server_owned_fields(stem):
     text = (EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8")
     obj = json.loads(text, parse_constant=no_nan)
@@ -364,14 +378,14 @@ def test_expected_json_is_canonical_contract_only_and_free_of_server_owned_field
     assert "script_text" not in obj and "script_text_truncated" not in obj          # script text is opt-in
 
 
-@pytest.mark.parametrize("stem", STEMS)
+@pytest.mark.parametrize("stem", EVENT_STEMS)
 def test_every_expected_event_validates_through_the_real_collector_event_model(stem):
     parsed = schema.parse_collector_event(load_expected(stem))
     assert parsed.canonical_bytes <= schema.MAX_EVENT_CANONICAL_BYTES
     assert parsed.event.source_event_id == xml_facts(stem)["event_id"]
 
 
-@pytest.mark.parametrize("stem", STEMS)
+@pytest.mark.parametrize("stem", EVENT_STEMS)
 def test_expected_events_agree_with_their_xml_envelope_and_preserve_evidence_values(stem):
     facts, expected = xml_facts(stem), load_expected(stem)
     assert expected["host"] == facts["computer"] and expected["channel"] == facts["channel"]
@@ -405,21 +419,21 @@ def ingest_conn(temp_db):
 
 
 def test_every_expected_event_is_accepted_by_the_real_ingest_service(ingest_conn):
-    events = [load_expected(s) for s in STEMS]
+    events = [load_expected(s) for s in EVENT_STEMS]
     hosts = {e["host"] for e in events}
     assert len(hosts) == 1
     add_collector(ingest_conn, host=hosts.pop())
     result = ingest_batch(ingest_conn, who(), body(events), NOW)
     assert (result.event_count, result.accepted, result.duplicate, result.conflicting, result.rejected) == (
-        len(STEMS), len(STEMS), 0, 0, 0)
-    assert ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == len(STEMS)
+        len(EVENT_STEMS), len(EVENT_STEMS), 0, 0, 0)
+    assert ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == len(EVENT_STEMS)
     assert ingest_conn.execute("SELECT COUNT(*) FROM ingest_rejections").fetchone()[0] == 0
     replay = ingest_batch(ingest_conn, who(), body(events), NOW)
-    assert replay.replay and ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == len(STEMS)
+    assert replay.replay and ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == len(EVENT_STEMS)
 
 
 def test_stored_evidence_equals_the_expected_values_byte_for_byte(ingest_conn):
-    events = {s: load_expected(s) for s in STEMS}
+    events = {s: load_expected(s) for s in EVENT_STEMS}
     add_collector(ingest_conn, host="LAB-WS01")
     ingest_batch(ingest_conn, who(), body(list(events.values())), NOW)
     columns = {"command_line": "command_line", "registry_value": "registry_value", "dns_result": "dns_result",
@@ -435,7 +449,8 @@ def test_stored_evidence_equals_the_expected_values_byte_for_byte(ingest_conn):
 
 # ------------------------------- safety of the fixture files -----------------------------
 
-FIXTURE_FILES = sorted(EVENTS_DIR.glob("*.xml")) + sorted(EXPECTED_DIR.glob("*.json"))
+FIXTURE_FILES = (sorted(EVENTS_DIR.glob("*.xml")) + sorted(EXPECTED_DIR.glob("*.json"))
+                 + sorted((ROOT / "collector" / "fixtures" / "queue").glob("*.json")))
 RESERVED_NETS = [ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
 ALLOWED_URLS = {"http://schemas.microsoft.com/win/2004/08/events/event",
                 "http://manifests.microsoft.com/win/2004/08/windows/eventlog"}
@@ -448,7 +463,8 @@ def test_fixture_files_are_utf8_lf_and_nonempty():
     assert FIXTURE_FILES
     for path in FIXTURE_FILES:
         raw = path.read_bytes()
-        assert raw and b"\r" not in raw and b"\x00" not in raw and not raw.startswith(b"\xef\xbb\xbf"), path.name
+        assert raw and b"\r" not in raw and not raw.startswith(b"\xef\xbb\xbf"), path.name
+        assert (b"\x00" in raw) is (path.name == "hostile-xml-nul.xml"), path.name       # the one deliberate NUL
         raw.decode("utf-8")
 
 
@@ -467,6 +483,8 @@ def test_fixtures_hold_no_credential_shaped_strings_or_secrets(path):
         scrubbed = scrubbed.replace(item, " ")
     scrubbed = re.sub(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", " ", scrubbed)       # synthetic GUIDs
     for opaque in re.findall(r"[A-Za-z0-9+/_\-]{32,}", scrubbed):
+        if len(set(opaque)) <= 6:                                       # repeated bound filler, not a secret
+            continue
         assert re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", opaque), (path.name, opaque)
 
 
@@ -490,7 +508,9 @@ def test_fixtures_use_only_reserved_addresses_fictional_hosts_and_no_real_world_
         d.endswith("example.test") for d in re.findall(r"[a-z0-9.-]+\.test\b", text))
     assert "S-1-5-21-" not in text or all(sid.startswith("S-1-5-21-1-2-3-") for sid in re.findall(r"S-1-5-21-[0-9-]+", text))
     for needle in UNSAFE_CONTENT:
-        assert needle not in text, (path.name, needle)
+        deliberate = (needle in ("<!DOCTYPE", "<!ENTITY") and path.name.startswith("hostile-xml-")) or (
+            needle == "<script" and path.name.startswith("hostile-inert-injection-"))
+        assert needle not in text or deliberate, (path.name, needle)
 
 
 def test_fixture_hosts_and_users_are_fictional_and_consistent():
@@ -509,3 +529,349 @@ def test_xml_fixtures_are_wellformed_event_documents_without_dtds():
         assert root.find("e:EventData", NS) is not None or root.find("e:UserData", NS) is not None
         text = (EVENTS_DIR / f"{stem}.xml").read_text(encoding="utf-8")
         assert text.startswith('<?xml version="1.0" encoding="utf-8"?>\n') and text.count("<Event ") == 1
+
+
+# ============ Task 19C: hostile and boundary fixtures, rejection results, zero-event page ============
+
+import hashlib                                                              # noqa: E402
+import logging                                                              # noqa: E402
+import os                                                                   # noqa: E402
+
+from app.telemetry.vocab import RejectionCode                                # noqa: E402
+
+QUEUE_DIR = ROOT / "collector" / "fixtures" / "queue"
+BOUNDARY_FIELDS = {"command_line": ("sysmon-01-process", "CommandLine"), "file_path": ("sysmon-11-file-create", "TargetFilename"),
+                   "dns_query": ("sysmon-22-dns", "QueryName"), "registry_value": ("sysmon-13-registry-setvalue", "Details"),
+                   "user": ("sysmon-01-process", "User")}
+REJECTION_KEYS = {"code", "field", "original_bytes", "original_chars", "value_sha256"}
+BOUND = {item["name"]: item.get("max_chars") for item in CONTRACT_DOC["fields"]}
+SCRIPT_MAX = BOUND["script_text"]
+HOSTILE_FIELD_STEMS = [s for s in ALL_STEMS if s.startswith("hostile-field-")]
+HOSTILE_XML_STEMS = [s for s in ALL_STEMS if s.startswith("hostile-xml-")]
+INERT_STEMS = [s for s in ALL_STEMS if s.startswith("hostile-inert-")]
+PAGE_STEMS = [s for s in ALL_STEMS if s.startswith("page-oversized-")]
+INJECTION_MARKERS = ("DROP TABLE", "<script>", "{{7*7}}", "IGNORE PREVIOUS INSTRUCTIONS", "jndi")
+
+
+def data_text(root, name):
+    for element in root.iter("{" + NS["e"] + "}Data"):
+        if element.get("Name") == name:
+            return element.text or ""
+    raise KeyError(name)
+
+
+def classify_xml(raw: bytes):
+    """Reference oracle for the collector's hostile-XML policy (the Task 20 converter must agree):
+    NUL bytes, any DTD or entity declaration, and malformed documents are rejected before conversion."""
+    if b"\x00" in raw:
+        return "xml_nul_forbidden"
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        return "xml_dtd_forbidden"
+    try:
+        ET.fromstring(raw)
+    except ET.ParseError:
+        return "xml_malformed"
+    return None
+
+
+def rejection_result(field, value):
+    raw = value.encode("utf-8")
+    return {"code": "source_value_too_large", "field": field, "original_bytes": len(raw),
+            "original_chars": len(value), "value_sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def read_text_exact(path):
+    return path.read_bytes().decode("utf-8")
+
+
+@pytest.fixture
+def forbid_execution(monkeypatch):
+    """Any attempt to spawn a process or shell while hostile content is handled fails the test."""
+    import subprocess as sp
+
+    def boom(*args, **kwargs):
+        raise AssertionError("hostile fixture content caused a process or shell to start")
+
+    for target, name in ((os, "system"), (os, "popen"), (os, "execv"), (os, "execvp"), (os, "spawnv"),
+                         (sp, "Popen"), (sp, "run"), (sp, "call"), (sp, "check_output")):
+        monkeypatch.setattr(target, name, boom)
+
+
+# ------------------------------- boundary pairs -------------------------------
+
+def test_boundary_pairs_exist_at_exactly_the_bound_and_bound_plus_one_for_the_required_fields():
+    assert {s[len("boundary-ok-"):] for s in ALL_STEMS if s.startswith("boundary-ok-")} == set(BOUNDARY_FIELDS)
+    assert {s[len("boundary-over-"):] for s in ALL_STEMS if s.startswith("boundary-over-")} == set(BOUNDARY_FIELDS)
+    for field, (base, name) in BOUNDARY_FIELDS.items():
+        ok = data_text(load_xml(f"boundary-ok-{field}"), name)
+        over = data_text(load_xml(f"boundary-over-{field}"), name)
+        assert len(ok) == BOUND[field] and len(over) == BOUND[field] + 1, field        # characters, not bytes
+
+
+@pytest.mark.parametrize("field", sorted(BOUNDARY_FIELDS))
+def test_exact_bound_values_are_preserved_byte_for_byte_and_accepted_by_the_server(field, ingest_conn):
+    base, name = BOUNDARY_FIELDS[field]
+    value = data_text(load_xml(f"boundary-ok-{field}"), name)
+    expected = load_expected(f"boundary-ok-{field}")
+    assert expected[field].encode("utf-8") == value.encode("utf-8") and len(expected[field]) == BOUND[field]
+    assert expected["event_type"] == load_expected(base)["event_type"]
+    assert schema.parse_collector_event(expected).event is not None
+    add_collector(ingest_conn, host=expected["host"])
+    assert ingest_batch(ingest_conn, who(), body([expected]), NOW).accepted == 1
+    column = {"user": "username"}.get(field, field)
+    row = ingest_conn.execute("SELECT * FROM telemetry").fetchone()
+    assert row[column].encode("utf-8") == value.encode("utf-8")                       # stored verbatim
+
+
+@pytest.mark.parametrize("field", sorted(BOUNDARY_FIELDS))
+def test_bound_plus_one_values_have_no_event_and_a_hash_only_rejection_result(field):
+    base, name = BOUNDARY_FIELDS[field]
+    stem = f"boundary-over-{field}"
+    value = data_text(load_xml(stem), name)
+    assert len(value) == BOUND[field] + 1
+    result = load_expected(stem)
+    assert set(result) == REJECTION_KEYS and result == rejection_result(field, value)
+    assert result["code"] == "source_value_too_large" and result["field"] in CONTRACT_NAMES
+    assert not {"ts", "host", "channel", "event_type", "source_record_id"} & set(result)    # not an event
+    assert value not in (EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8")
+    assert value[:40] not in (EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8")
+    candidate = dict(load_expected(base))
+    candidate[field] = value
+    with pytest.raises(schema.EventRejected) as info:                      # the server would also refuse it
+        schema.parse_collector_event(candidate)
+    assert info.value.code is RejectionCode.FIELD_TOO_LONG
+    assert value not in str(info.value) + repr(info.value)
+
+
+def test_multibyte_boundary_values_prove_characters_and_utf8_bytes_are_reported_separately():
+    result = load_expected("boundary-over-command_line")
+    assert result["original_bytes"] > result["original_chars"] == BOUND["command_line"] + 1
+    assert load_expected("boundary-over-user")["original_bytes"] > BOUND["user"] + 1
+
+
+# ------------------------------------ script blocks ------------------------------------
+
+SCRIPT_CASES = {"script-below-4096": SCRIPT_MAX - 96, "script-at-4096": SCRIPT_MAX, "script-above-4096": SCRIPT_MAX + 1}
+
+
+@pytest.mark.parametrize("stem", sorted(SCRIPT_CASES))
+def test_script_metadata_describes_the_complete_original_and_text_appears_only_when_opted_in(stem):
+    text = data_text(load_xml(stem), "ScriptBlockText")
+    assert len(text) == SCRIPT_CASES[stem]
+    plain, optin = load_expected(stem), json.loads((EXPECTED_DIR / f"{stem}.optin.json").read_text(encoding="utf-8"))
+    assert plain["script_length"] == optin["script_length"] == len(text)
+    assert plain["script_sha256"] == optin["script_sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    assert "script_text" not in plain and "script_text_truncated" not in plain         # opt-in is off
+    prefix = optin["script_text"]
+    assert text.startswith(prefix) and len(prefix) == min(len(text), SCRIPT_MAX) and len(prefix) <= SCRIPT_MAX
+    assert optin["script_text_truncated"] is (len(prefix) < len(text))
+    assert optin["script_text_truncated"] is (stem == "script-above-4096")
+    assert {k: v for k, v in optin.items() if k not in ("script_text", "script_text_truncated")} == plain
+    for event in (plain, optin):
+        assert schema.parse_collector_event(event).event is not None
+    text_file = (EXPECTED_DIR / f"{stem}.optin.json").read_text(encoding="utf-8")
+    assert text_file == schema.canonical_json_text(optin) + "\n"
+
+
+def test_opted_in_script_events_are_accepted_by_the_real_ingest_service_and_stored_as_the_prefix(ingest_conn):
+    events = [json.loads((EXPECTED_DIR / f"{s}.optin.json").read_text(encoding="utf-8")) for s in sorted(SCRIPT_CASES)]
+    add_collector(ingest_conn, host=events[0]["host"])
+    result = ingest_batch(ingest_conn, who(), body(events), NOW)
+    assert (result.accepted, result.rejected) == (3, 0)
+    rows = {r["source_record_id"]: r for r in ingest_conn.execute("SELECT * FROM telemetry")}
+    for event in events:
+        row = rows[event["source_record_id"]]
+        if "script_text" in row.keys():
+            assert row["script_text"] == event["script_text"]
+
+
+# ------------------------------------ hostile XML ------------------------------------
+
+@pytest.mark.parametrize("stem", HOSTILE_XML_STEMS)
+def test_hostile_xml_is_rejected_before_conversion_with_the_expected_code(stem, forbid_execution):
+    raw = (EVENTS_DIR / f"{stem}.xml").read_bytes()
+    expected = load_expected(stem)
+    assert set(expected) == {"code", "outcome", "stage"} and expected["outcome"] == "rejected"
+    assert classify_xml(raw) == expected["code"]
+    text = (EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8")
+    for leak in ("inert-entity-text", "DOCTYPE", "ENTITY", "CommandLine", "synthetic", "\x00"):
+        assert leak not in text
+
+
+def test_the_hostile_xml_set_covers_malformed_dtd_entity_and_nul():
+    assert HOSTILE_XML_STEMS == ["hostile-xml-doctype", "hostile-xml-entity", "hostile-xml-malformed", "hostile-xml-nul"]
+    assert {load_expected(s)["code"] for s in HOSTILE_XML_STEMS} == {"xml_dtd_forbidden", "xml_malformed",
+                                                                    "xml_nul_forbidden"}
+    entity = (EVENTS_DIR / "hostile-xml-entity.xml").read_text(encoding="utf-8")
+    assert "<!ENTITY" in entity and "&synthetic;" in entity and "SYSTEM" not in entity   # inert, no external reference
+
+
+def test_every_other_fixture_passes_the_xml_policy():
+    for stem in ALL_STEMS:
+        if stem not in HOSTILE_XML_STEMS:
+            assert classify_xml((EVENTS_DIR / f"{stem}.xml").read_bytes()) is None, stem
+
+
+# --------------------------------- hostile field values ---------------------------------
+
+def hostile_candidate(stem):
+    spec = load_expected(stem)
+    candidate = dict(load_expected(spec["base"]))
+    root, source = load_xml(stem), spec["source"]
+    if source["kind"] == "data":
+        value = data_text(root, source["name"])
+    elif source["kind"] == "hash":
+        value = dict(part.split("=", 1) for part in data_text(root, source["name"]).split(","))[source["algo"]]
+    elif source["kind"] == "system_time":
+        value = root.find("e:System/e:TimeCreated", NS).get("SystemTime")[:26] + "Z"
+    else:
+        assert source["kind"] == "absent" and root.find(f"e:System/e:{source['element']}", NS) is None
+        value = Ellipsis
+    if value is Ellipsis:
+        candidate.pop(spec["field"], None)
+    else:
+        candidate[spec["field"]] = value
+    return spec, candidate, value
+
+
+@pytest.mark.parametrize("stem", HOSTILE_FIELD_STEMS)
+def test_hostile_field_values_are_refused_by_the_real_server_with_the_expected_code(stem, caplog, forbid_execution):
+    caplog.set_level(logging.DEBUG)
+    spec, candidate, value = hostile_candidate(stem)
+    assert set(spec) == {"base", "code", "field", "outcome", "source"} and spec["outcome"] == "rejected"
+    assert spec["field"] in CONTRACT_NAMES and spec["code"] in {c.value for c in RejectionCode}
+    assert schema.parse_collector_event(load_expected(spec["base"])).event is not None        # the base is fine
+    with pytest.raises(schema.EventRejected) as info:
+        schema.parse_collector_event(candidate)
+    assert info.value.code.value == spec["code"]
+    if value is not Ellipsis:
+        text = (EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8")
+        assert value not in text and value not in str(info.value) + repr(info.value) and value not in caplog.text
+
+
+def test_the_hostile_field_set_covers_every_required_category():
+    codes = {load_expected(s)["code"] for s in HOSTILE_FIELD_STEMS}
+    assert codes == {"invalid_guid", "invalid_ip", "invalid_hash", "invalid_enum", "invalid_timestamp", "invalid_type",
+                     "missing_field"}
+    assert {load_expected(s)["field"] for s in HOSTILE_FIELD_STEMS if load_expected(s)["code"] == "missing_field"} == {
+        "host", "source_record_id"}
+
+
+def test_unknown_fields_are_ignored_by_the_collector_and_refused_by_the_server_if_ever_forwarded():
+    expected = load_expected("hostile-inert-unknown-eventdata")
+    root = load_xml("hostile-inert-unknown-eventdata")
+    assert data_text(root, "EvilUnknownField") == "unknown value"
+    assert "EvilUnknownField" not in json.dumps(expected) and "unknown value" not in json.dumps(expected)
+    forwarded = dict(expected, EvilUnknownField="unknown value")
+    with pytest.raises(schema.EventRejected) as info:
+        schema.parse_collector_event(forwarded)
+    assert info.value.code is RejectionCode.UNKNOWN_FIELD
+
+
+# ---------------------------------- inert injection text ----------------------------------
+
+@pytest.mark.parametrize("stem", [s for s in INERT_STEMS if "injection" in s])
+def test_injection_like_text_stays_inert_it_is_stored_verbatim_and_never_executed_or_logged(stem, ingest_conn, caplog,
+                                                                                            forbid_execution):
+    caplog.set_level(logging.DEBUG)
+    event = load_expected(stem)
+    field = "command_line" if "process" in stem else "dns_query"
+    assert any(marker in event[field] for marker in INJECTION_MARKERS)
+    add_collector(ingest_conn, host=event["host"])
+    result = ingest_batch(ingest_conn, who(), body([event]), NOW)
+    assert (result.accepted, result.rejected) == (1, 0)
+    row = ingest_conn.execute("SELECT * FROM telemetry").fetchone()
+    assert row[field] == event[field]                                                  # preserved byte for byte
+    assert ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == 1   # DROP TABLE was just text
+    assert ingest_conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 0
+    for marker in INJECTION_MARKERS:
+        assert marker not in caplog.text and marker not in repr(result)
+
+
+# ------------------------------- results never copy hostile content -------------------------------
+
+ALLOWED_RESULT_STRINGS = ({"rejected", "xml", "source_value_too_large", "system_time", "absent", "data", "hash"}
+                          | {c.value for c in RejectionCode} | {"xml_malformed", "xml_dtd_forbidden", "xml_nul_forbidden"}
+                          | CONTRACT_NAMES | set(ALL_STEMS))
+
+
+def result_strings(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from result_strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+@pytest.mark.parametrize("stem", REJECTED_STEMS)
+def test_rejection_results_hold_only_fixed_vocabulary_numbers_and_hashes(stem):
+    result = load_expected(stem)
+    assert "ts" not in result and "host" not in result and "command_line" not in result
+    for text in result_strings(result):
+        assert text in ALLOWED_RESULT_STRINGS or re.fullmatch(r"[0-9a-f]{64}", text) or text in (
+            "base", "code", "field", "outcome", "source", "stage", "kind", "name", "algo", "element", "SHA256",
+            "original_bytes", "original_chars", "value_sha256") or re.fullmatch(r"[A-Z][A-Za-z]+", text), (stem, text)
+    raw = (EVENTS_DIR / f"{stem}.xml").read_bytes()
+    document = (EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8")
+    for fragment in re.findall(rb"[^<>\s]{12,}", raw):
+        assert fragment.decode("utf-8", "replace") not in document, (stem, fragment[:30])
+
+
+# ------------------------------- all-oversized page, zero-event batch -------------------------------
+
+def queue_json(name):
+    return json.loads((QUEUE_DIR / name).read_text(encoding="utf-8"))
+
+
+def test_the_all_oversized_page_has_a_rejection_per_record_and_no_event():
+    assert PAGE_STEMS == ["page-oversized-4001", "page-oversized-4002", "page-oversized-4003"]
+    entries = queue_json("oversized-page.local-rejections.json")
+    assert [e["source_record_id"] for e in entries] == [4001, 4002, 4003]               # a contiguous page
+    for stem, entry in zip(PAGE_STEMS, entries):
+        result = load_expected(stem)
+        assert set(result) == REJECTION_KEYS
+        assert entry == dict(result, channel=SYSMON_CH, source_record_id=int(stem.rsplit("-", 1)[1]))
+        assert xml_facts(stem)["record"] == entry["source_record_id"] and xml_facts(stem)["channel"] == entry["channel"]
+        field = result["field"]
+        value = next(data_text(load_xml(stem), name) for f, (_, name) in BOUNDARY_FIELDS.items() if f == field)
+        assert len(value) == BOUND[field] + 1 and result == rejection_result(field, value)
+        assert value not in (QUEUE_DIR / "oversized-page.local-rejections.json").read_text(encoding="utf-8")
+    assert {e["code"] for e in entries} == {"source_value_too_large"}
+    assert not [s for s in ALL_STEMS if s.startswith("page-oversized-") and s in EVENT_STEMS]
+
+
+def test_the_zero_event_batch_is_canonical_has_a_new_batch_id_and_no_events():
+    text = (QUEUE_DIR / "oversized-page.zero-event-batch.json").read_text(encoding="utf-8")
+    batch = json.loads(text)
+    assert text == schema.canonical_json_text(batch) + "\n"
+    assert batch["events"] == [] and batch["schema_version"] == 1 and isinstance(batch["batch_seq"], int)
+    assert re.fullmatch(r"[a-z0-9][a-z0-9-]{15,63}", batch["batch_id"])
+    assert batch["batch_id"] != "batch-0000000001"                                      # a NEW batch id
+    assert set(batch) == {"batch_id", "batch_seq", "collector_version", "events", "schema_version", "sent_ts"}
+
+
+def test_the_zero_event_batch_is_accepted_by_the_real_ingest_service_with_the_expected_all_zero_ack(ingest_conn):
+    raw = (QUEUE_DIR / "oversized-page.zero-event-batch.json").read_bytes()
+    add_collector(ingest_conn, host="LAB-WS01")
+    result = ingest_batch(ingest_conn, who(), raw, NOW)
+    assert (result.event_count, result.accepted, result.duplicate, result.conflicting, result.rejected) == (0, 0, 0, 0, 0)
+    assert result.detection_state.value == "completed" and not result.replay
+    expected_ack = queue_json("oversized-page.zero-event-ack.json")
+    assert json.loads(result.ack_bytes) == expected_ack                                  # the real server ack
+    ack = schema.Ack.model_validate(expected_ack)                                        # and the real Ack model
+    assert (ack.event_count, ack.accepted, ack.duplicate, ack.conflicting, ack.rejected) == (0, 0, 0, 0, 0)
+    assert ack.results == [] or list(ack.results) == []
+    assert expected_ack["batch_id"] == json.loads(raw)["batch_id"] and expected_ack["results"] == []
+    ack_text = (QUEUE_DIR / "oversized-page.zero-event-ack.json").read_text(encoding="utf-8")
+    assert ack_text == schema.canonical_json_text(expected_ack) + "\n"
+    assert ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == 0
+    assert ingest_conn.execute("SELECT COUNT(*) FROM ingest_batches").fetchone()[0] == 1
+    replay = ingest_batch(ingest_conn, who(), raw, NOW)
+    assert replay.replay and replay.ack_bytes == result.ack_bytes
+
+
+def test_queue_fixture_files_are_exactly_the_three_page_artifacts():
+    assert sorted(p.name for p in QUEUE_DIR.iterdir()) == [
+        "oversized-page.local-rejections.json", "oversized-page.zero-event-ack.json",
+        "oversized-page.zero-event-batch.json"]

@@ -1,0 +1,1 @@
+{"base":"sysmon-01-process","code":"missing_field","field":"source_record_id","outcome":"rejected","source":{"element":"EventRecordID","kind":"absent"}}

@@ -1,0 +1,1 @@
+{"base":"sysmon-01-process","code":"invalid_guid","field":"process_guid","outcome":"rejected","source":{"kind":"data","name":"ProcessGuid"}}

@@ -1,0 +1,1 @@
+{"base":"sysmon-01-process","code":"invalid_hash","field":"sha256","outcome":"rejected","source":{"algo":"SHA256","kind":"hash","name":"Hashes"}}

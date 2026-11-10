@@ -1,0 +1,1 @@
+{"base":"sysmon-01-process","code":"invalid_timestamp","field":"ts","outcome":"rejected","source":{"kind":"system_time"}}

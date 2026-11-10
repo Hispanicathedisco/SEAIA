@@ -1,0 +1,1 @@
+{"base":"sysmon-03-network-outbound","code":"invalid_type","field":"src_port","outcome":"rejected","source":{"kind":"data","name":"SourcePort"}}
