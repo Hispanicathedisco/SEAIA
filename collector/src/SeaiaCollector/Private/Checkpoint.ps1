@@ -38,7 +38,9 @@ function Write-SeaiaAtomicUtf8File {
           [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text)
     $directory = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Path))
     if (-not [System.IO.Directory]::Exists($directory)) { [void][System.IO.Directory]::CreateDirectory($directory) }
-    $temporary = [System.IO.Path]::Combine($directory, ([System.IO.Path]::GetFileName($Path) + '.tmp-' + [guid]::NewGuid().ToString('N')))
+    $unique = [guid]::NewGuid().ToString('N')
+    $temporary = [System.IO.Path]::Combine($directory, ([System.IO.Path]::GetFileName($Path) + '.tmp-' + $unique))
+    $backup = [System.IO.Path]::Combine($directory, ([System.IO.Path]::GetFileName($Path) + '.bak-' + $unique))
     $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Text)
     $stream = New-Object System.IO.FileStream($temporary, [System.IO.FileMode]::CreateNew,
         [System.IO.FileAccess]::Write, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::WriteThrough)
@@ -47,11 +49,16 @@ function Write-SeaiaAtomicUtf8File {
         $stream.Flush($true)
     }
     finally { $stream.Dispose() }
+    $completed = $false
     try {
-        if ([System.IO.File]::Exists($Path)) { [System.IO.File]::Replace($temporary, $Path, $null, $true) }
+        if ([System.IO.File]::Exists($Path)) { [System.IO.File]::Replace($temporary, $Path, $backup, $true) }
         else { [System.IO.File]::Move($temporary, $Path) }
+        $completed = $true
     }
-    finally { if ([System.IO.File]::Exists($temporary)) { [System.IO.File]::Delete($temporary) } }
+    finally {
+        if ([System.IO.File]::Exists($temporary)) { [System.IO.File]::Delete($temporary) }
+        if ($completed -and [System.IO.File]::Exists($backup)) { [System.IO.File]::Delete($backup) }
+    }
 }
 
 function New-SeaiaCheckpointDocument {

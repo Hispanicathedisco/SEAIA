@@ -61,6 +61,7 @@ Describe 'checkpoint integrity and monotonic local positions' {
         $state.v | Should -Be 1
         (Get-SeaiaCheckpointPosition -Path $script:Checkpoint -Channel $script:Channel) | Should -Be 4003
         (Get-ChildItem -LiteralPath (Split-Path $script:Checkpoint) -Filter '*.tmp-*').Count | Should -Be 0
+        (Get-ChildItem -LiteralPath (Split-Path $script:Checkpoint) -Filter '*.bak-*').Count | Should -Be 0
     }
 
     It 'never moves a channel backward and a second advance is a no-op' {
