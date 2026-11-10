@@ -227,3 +227,16 @@ def test_static_mount_and_route_authentication_are_wired():
         if key != ("get", "/healthz"):
             assert "Depends(require_auth)" in body, key
     assert (CSS.parent / "seaia.css").is_file()
+
+
+def test_route_inventory_is_the_analyst_routes_plus_exactly_one_included_collector_router():
+    """Task 18: the analyst decorators above are unchanged; the collector prefix arrives only through
+    the single ``app.include_router(collector_router)`` call (its four POST routes and fixed-404 sink
+    are pinned in tests/test_collector_isolation.py and tests/test_collector_api_static.py)."""
+    tree = ast.parse(MAIN.read_text(encoding="utf-8"))
+    includes = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "include_router"]
+    assert len(includes) == 1 and ast.unparse(includes[0].args[0]) == "collector_router"
+    decorated = [d for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 for d in n.decorator_list]
+    assert len(decorated) == 6                                     # no new decorated analyst or collector routes

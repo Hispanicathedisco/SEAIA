@@ -11,8 +11,11 @@ Security controls in this file:
 """
 from __future__ import annotations
 import json
+import logging
+import sqlite3
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Deque, Dict, List
 
@@ -31,6 +34,8 @@ from .detection import detect
 from .incident_page import build_index_rows, load_incident_page
 from .investigation_service import ServiceResult, run_investigation
 from .models import TelemetryEvent
+from .telemetry import api as collector_api
+from .telemetry import detection_ledger
 
 # Fixed response text. No exception type, message, or traceback ever enters a
 # response; unexpected errors are logged server-side only.
@@ -47,6 +52,38 @@ validate_for_serving(settings)
 app = FastAPI(title="SEAIA — Security Endpoint AI Agent")
 init_db()
 
+# Live Windows telemetry (PM1). Startup order is pinned: configuration validation -> FastAPI creation ->
+# init_db -> (bounded detection reconciliation) -> collector router inclusion. The router answers a
+# fixed 404 for its whole prefix while SEAIA_COLLECTOR_API is not 'enabled'.
+STARTUP_RECONCILE_LIMIT = detection_ledger.RECONCILE_MAX_LIMIT
+STARTUP_RECONCILE_SECONDS = 10.0
+_startup_log = logging.getLogger("seaia.startup")
+
+
+def _startup_reconcile() -> None:
+    """Complete detection for batches left pending/failed by a crash. Runs whether or not the collector
+    API is currently enabled: already-stored evidence must not wait on new ingestion being switched on.
+    Bounded in rows and in time; uses the configured attempt limit; a failure is logged as fixed text
+    and never stops startup."""
+    conn = None
+    try:
+        conn = sqlite3.connect(str(settings.db_path), isolation_level=None, timeout=10)
+        conn.row_factory = sqlite3.Row
+        detection_ledger.reconcile(
+            conn, lambda: datetime.now(timezone.utc), limit=STARTUP_RECONCILE_LIMIT,
+            time_budget_seconds=STARTUP_RECONCILE_SECONDS,
+            max_attempts=settings.collector_detection_max_attempts)
+    except Exception:                                       # noqa: BLE001 - nothing may leak or block startup
+        _startup_log.error("startup detection reconciliation did not complete")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+_startup_reconcile()
+collector_router = collector_api.create_router()
+app.include_router(collector_router)
+
 # Presentation assets only (CSS). Public by design: it holds no data or secrets.
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
@@ -54,8 +91,19 @@ security = HTTPBasic()
 
 
 # ------------------------- Middleware -------------------------
+def is_collector_path(request: Request) -> bool:
+    """True only for the collector prefix itself or a path below it (decoded routing path)."""
+    path = request.scope.get("path", "")
+    prefix = collector_api.API_PREFIX
+    return path == prefix or path.startswith(prefix + "/")
+
+
 class BodySizeLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        if is_collector_path(request):
+            # The collector router enforces its own per-endpoint caps (declared length, bounded stream)
+            # and answers with fixed responses; the analyst cap and its text response do not apply.
+            return await call_next(request)
         length = request.headers.get("content-length")
         if length and int(length) > settings.max_body_bytes:
             return HTMLResponse("Request too large", status_code=413)
@@ -69,6 +117,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.hits: Dict[str, Deque[float]] = defaultdict(deque)
 
     async def dispatch(self, request: Request, call_next):
+        if is_collector_path(request):
+            # Collectors have their own limiters (pre-auth, per-collector, failed-auth, enrollment). They
+            # neither consume nor are throttled by the analyst bucket.
+            return await call_next(request)
         ip = request.client.host if request.client else "unknown"
         now = time.time()
         bucket = self.hits[ip]

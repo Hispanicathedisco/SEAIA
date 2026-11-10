@@ -114,9 +114,14 @@ def test_the_router_does_not_import_analyst_or_unrelated_modules():
     assert "require_auth" not in SOURCE and "HTTPBasic" not in SOURCE
 
 
-def test_main_is_untouched_by_task_17():
-    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
-    assert "telemetry.api" not in main and "collector" not in main.lower()
+def test_the_router_module_itself_does_not_import_main():
+    """Task 17 left main.py alone; Task 18 wires it (tests/test_collector_isolation.py). The router must
+    still never import the application module, so the dependency points one way only."""
+    for node in ast.walk(TREE):
+        if isinstance(node, ast.Import):
+            assert not [a for a in node.names if a.name.split(".")[-1] == "main"]
+        elif isinstance(node, ast.ImportFrom):
+            assert (node.module or "").split(".")[-1] != "main" and "main" not in [a.name for a in node.names]
 
 
 # ------------------------------- route inventory ----------------------------------
