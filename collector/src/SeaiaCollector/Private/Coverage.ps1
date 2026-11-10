@@ -114,7 +114,7 @@ function Get-SeaiaQueueHealth {
 function New-SeaiaHeartbeatDocument {
     param([Parameter(Mandatory = $true)][string]$CollectorVersion,
           [Parameter(Mandatory = $true)]$Queue,
-          [Parameter(Mandatory = $true)][object[]]$Sources,
+          [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Sources,
           [hashtable]$Counters = @{},
           [datetime]$NowUtc = [datetime]::UtcNow)
     if (-not [regex]::IsMatch($CollectorVersion, '^[A-Za-z0-9._+-]{1,64}$')) { throw 'heartbeat_version_invalid' }

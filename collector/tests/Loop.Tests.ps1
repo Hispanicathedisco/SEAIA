@@ -122,9 +122,11 @@ Describe 'Task 24 collector loop, coverage, heartbeat, logging and lock' {
         It 'never writes bearer values, enrollment shapes, or telemetry fields' {
             $path = Join-Path $temp 'collector.log'
             $bearerValue = ('col_' + ('a' * 26) + '.' + ('B' * 43))
-            { Write-SeaiaOperationalLog $path 'send_failed' @{ status=$bearerValue } } | Should -Throw 'log_value_invalid'
+            Write-SeaiaOperationalLog $path 'send_failed' @{ status=$bearerValue }
             Write-SeaiaOperationalLog $path 'send_failed' @{ status='transport_error'; count=1 }
             $text = [IO.File]::ReadAllText($path)
+            $text | Should -Not -Match ([regex]::Escape($bearerValue))
+            $text | Should -Match '\[REDACTED\]'
             $text | Should -Not -Match 'command_line|script_text|dest_ip|Authorization|col_[a-z2-7]'
         }
         It 'rotates at the exact bound and keeps only configured backups' {
