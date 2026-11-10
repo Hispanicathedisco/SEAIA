@@ -62,7 +62,7 @@ _startup_log = logging.getLogger("seaia.startup")
 
 def _startup_reconcile() -> None:
     """Complete detection for batches left pending/failed by a crash. Runs whether or not the collector
-    API is currently enabled: already-stored evidence must not wait on new ingestion being switched on.
+    API is currently enabled: already-stored evidence must not wait on new collection being switched on.
     Bounded in rows and in time; uses the configured attempt limit; a failure is logged as fixed text
     and never stops startup."""
     conn = None
