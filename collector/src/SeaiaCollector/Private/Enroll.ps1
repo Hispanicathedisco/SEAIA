@@ -1,3 +1,5 @@
+using assembly System.Security
+
 # Enroll.ps1 - enrollment response validation and DPAPI token storage (PM1 Task 23).
 
 function Test-SeaiaCollectorId {
