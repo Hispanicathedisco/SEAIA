@@ -17,6 +17,8 @@ BeforeAll {
     $script:Ranges = @([pscustomobject]@{ channel = $script:Channel; first = [long]4001; last = [long]4003 })
 }
 
+Describe 'Task 21 collector state journal' {
+
 BeforeEach {
     $script:Root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
     [void][System.IO.Directory]::CreateDirectory($script:Root)
@@ -224,4 +226,6 @@ Describe 'S0-S5 crash and restart matrix' {
             -VerifiedBodyText $script:ZeroBody)
         (Test-SeaiaRangeNeedsRead -Path $script:Checkpoint -Channel $script:Channel -Last 4003) | Should -BeFalse
     }
+}
+
 }
