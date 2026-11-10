@@ -1,13 +1,14 @@
-$private = Join-Path $PSScriptRoot '..\src\SeaiaCollector\Private'
-. (Join-Path $private 'Convert-Common.ps1')
-. (Join-Path $private 'Checkpoint.ps1')
-. (Join-Path $private 'Ack.ps1')
-. (Join-Path $private 'Config.ps1')
-. (Join-Path $private 'Tls.ps1')
-. (Join-Path $private 'Enroll.ps1')
-. (Join-Path $private 'Send.ps1')
-
 Describe 'Task 23 sender, TLS, enrollment and config' {
+    BeforeAll {
+        $private = Join-Path $PSScriptRoot '..\src\SeaiaCollector\Private'
+        . (Join-Path $private 'Convert-Common.ps1')
+        . (Join-Path $private 'Checkpoint.ps1')
+        . (Join-Path $private 'Ack.ps1')
+        . (Join-Path $private 'Config.ps1')
+        . (Join-Path $private 'Tls.ps1')
+        . (Join-Path $private 'Enroll.ps1')
+        . (Join-Path $private 'Send.ps1')
+    }
     BeforeEach {
         $script:temp = Join-Path ([IO.Path]::GetTempPath()) ('seaia-send-' + [guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($script:temp)
