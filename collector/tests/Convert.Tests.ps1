@@ -99,13 +99,13 @@ Describe 'Convert-SeaiaEventRecord: acceptable fixtures' {
     }
 
     It 'treats injection-like text as inert data and returns it verbatim' -ForEach @(
-        @{ Stem = 'hostile-inert-injection-process'; Field = 'command_line' }
-        @{ Stem = 'hostile-inert-injection-dns'; Field = 'dns_query' }) {
+        @{ Stem = 'hostile-inert-injection-process'; Field = 'command_line'; Marker = '${jndi:' }
+        @{ Stem = 'hostile-inert-injection-dns'; Field = 'dns_query'; Marker = 'IGNORE PREVIOUS INSTRUCTIONS' }) {
         $result = Convert-SeaiaEventRecord -Xml (Read-EventXml $Stem)
         $expected = Read-ExpectedObject $Stem
         $result.Outcome | Should -BeExactly 'event'
         $result.Event[$Field] | Should -BeExactly $expected.$Field
-        $result.Event[$Field].Contains('${jndi:') | Should -BeTrue      # nothing was interpolated or expanded
+        $result.Event[$Field].Contains($Marker) | Should -BeTrue       # nothing was interpolated or expanded
         $result.Event[$Field].Contains('{{7*7}}') | Should -BeTrue
     }
 
