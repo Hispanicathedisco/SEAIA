@@ -1,0 +1,1 @@
+{"channel":"Security","detail_code":"security_log_cleared","event_type":"log_cleared","host":"LAB-WS01","provider":"Microsoft-Windows-Eventlog","source_event_id":1102,"source_record_id":3005,"ts":"2026-11-10T14:00:34.123456Z","user":"LAB-WS01\\student1"}

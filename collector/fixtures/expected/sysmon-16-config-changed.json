@@ -1,0 +1,1 @@
+{"channel":"Microsoft-Windows-Sysmon/Operational","detail_code":"config_changed","event_type":"sysmon_state","host":"LAB-WS01","provider":"Microsoft-Windows-Sysmon","sha256":"e45491cee236f7f5af7c30d8a12c308ae2d67bdf5957a67499a8056c03369d59","source_event_id":16,"source_record_id":1013,"ts":"2026-11-10T14:00:13.123456Z"}

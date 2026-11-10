@@ -246,3 +246,266 @@ def test_the_collector_ignore_rules_are_scoped_to_runtime_locations_only():
     for rule in rules:
         assert rule.startswith("collector/") and not rule.startswith("!")
         assert not any(part in rule for part in ("fixtures", "contract", "src", "tests", "example"))
+
+
+# ===================== Task 19B: synthetic event fixtures and expected events =====================
+
+import sqlite3                                                             # noqa: E402
+import xml.etree.ElementTree as ET                                          # noqa: E402
+from ipaddress import ip_address, ip_network                                # noqa: E402
+
+from app.config import settings                                             # noqa: E402
+from app.telemetry.ingest import ingest_batch                               # noqa: E402
+from tests.test_telemetry_ingest import NOW, add_collector, body, who       # noqa: E402
+
+EVENTS_DIR = ROOT / "collector" / "fixtures" / "events"
+EXPECTED_DIR = ROOT / "collector" / "fixtures" / "expected"
+SYSMON_CH, PS_CH, SEC_CH = (Channel.SYSMON.value, Channel.POWERSHELL.value, Channel.SECURITY.value)
+NS = {"e": "http://schemas.microsoft.com/win/2004/08/events/event"}
+CONTRACT_NAMES = {item["name"] for item in CONTRACT_DOC["fields"]}
+
+# Design 4.4 (the source/event matrix): (channel, event number) -> event_type.
+DESIGN_4_4 = {
+    (SYSMON_CH, 1): "process", (SYSMON_CH, 3): "network", (SYSMON_CH, 22): "dns", (SYSMON_CH, 11): "file",
+    (SYSMON_CH, 12): "registry", (SYSMON_CH, 13): "registry", (SYSMON_CH, 14): "registry",
+    (SYSMON_CH, 10): "process_access", (SYSMON_CH, 8): "remote_thread", (SYSMON_CH, 25): "process_tamper",
+    (SYSMON_CH, 4): "sysmon_state", (SYSMON_CH, 16): "sysmon_state", (SYSMON_CH, 255): "sysmon_state",
+    (PS_CH, 4104): "powershell",
+    (SEC_CH, 4624): "authentication", (SEC_CH, 4625): "authentication", (SEC_CH, 4648): "authentication",
+    (SEC_CH, 4688): "process", (SEC_CH, 1102): "log_cleared",
+}
+EVIDENCE_FIELDS = ("image_path", "parent_image_path", "target_image_path", "command_line", "file_path",
+                   "registry_key", "registry_value", "dns_query", "dns_result", "script_path")
+
+
+def stems(directory, suffix):
+    return sorted(p.name[: -len(suffix)] for p in directory.iterdir() if p.is_file())
+
+
+def load_xml(stem):
+    return ET.fromstring((EVENTS_DIR / f"{stem}.xml").read_text(encoding="utf-8"))
+
+
+def load_expected(stem):
+    return json.loads((EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8"))
+
+
+STEMS = stems(EVENTS_DIR, ".xml")
+
+
+def xml_facts(stem):
+    root = load_xml(stem)
+    system = root.find("e:System", NS)
+    return {
+        "event_id": int(system.find("e:EventID", NS).text),
+        "channel": system.find("e:Channel", NS).text,
+        "computer": system.find("e:Computer", NS).text,
+        "record": int(system.find("e:EventRecordID", NS).text),
+        "provider": system.find("e:Provider", NS).get("Name"),
+        "time": system.find("e:TimeCreated", NS).get("SystemTime"),
+        "texts": {el.text for el in root.iter() if el.text},
+    }
+
+
+def test_there_is_one_xml_fixture_per_expected_json_and_no_strays():
+    assert STEMS and len(STEMS) == len(set(STEMS))
+    assert all(p.suffix == ".xml" for p in EVENTS_DIR.iterdir() if p.is_file())
+    assert all(p.suffix == ".json" for p in EXPECTED_DIR.iterdir() if p.is_file())
+    assert stems(EXPECTED_DIR, ".json") == STEMS
+    assert not [p for p in EVENTS_DIR.iterdir() if p.is_dir()] and not [p for p in EXPECTED_DIR.iterdir() if p.is_dir()]
+
+
+def test_the_fixture_set_covers_every_source_event_combination_in_design_4_4():
+    covered = {(xml_facts(s)["channel"], xml_facts(s)["event_id"]) for s in STEMS}
+    assert covered == set(DESIGN_4_4), sorted(set(DESIGN_4_4) ^ covered)
+    mapped = {(load_expected(s)["channel"], load_expected(s)["source_event_id"]): load_expected(s)["event_type"]
+              for s in STEMS}
+    assert mapped == DESIGN_4_4
+
+
+def test_the_fixture_set_is_minimal_one_per_combination_plus_the_justified_variants():
+    per_combo = {}
+    for stem in STEMS:
+        facts = xml_facts(stem)
+        per_combo.setdefault((facts["channel"], facts["event_id"]), []).append(stem)
+    extras = {combo: names for combo, names in per_combo.items() if len(names) > 1}
+    assert set(extras) == {(SYSMON_CH, 1), (SYSMON_CH, 4), (SYSMON_CH, 3)}      # older schema / stopped / inbound
+    assert len(STEMS) == len(DESIGN_4_4) + 3
+
+
+def test_inbound_network_follows_the_design_note_remote_peer_in_src_and_no_dest_ip():
+    inbound = load_expected("sysmon-03-network-inbound")
+    assert inbound["direction"] == "inbound" and "dest_ip" not in inbound
+    assert inbound["src_ip"] == "203.0.113.25" and inbound["dest_port"] == 3389
+    assert load_expected("sysmon-03-network-outbound")["direction"] == "outbound"
+
+
+def test_the_older_sysmon_schema_fixture_differs_only_where_field_placement_differs():
+    new, old = load_expected("sysmon-01-process"), load_expected("sysmon-01-process-schema4")
+    system = next(element for element in load_xml("sysmon-01-process-schema4").iter()
+                  if element.tag.endswith("}System"))
+    version = next(element for element in system if element.tag.endswith("}Version"))
+    assert version.text == "4"
+    assert {"parent_process_guid", "imphash"} <= set(new) and not {"parent_process_guid", "imphash"} & set(old)
+    old_names = {el.get("Name") for el in load_xml("sysmon-01-process-schema4").iter() if el.get("Name")}
+    assert "ParentProcessGuid" not in old_names and "ParentUser" not in old_names
+
+
+@pytest.mark.parametrize("stem", STEMS)
+def test_expected_json_is_canonical_contract_only_and_free_of_server_owned_fields(stem):
+    text = (EXPECTED_DIR / f"{stem}.json").read_text(encoding="utf-8")
+    obj = json.loads(text, parse_constant=no_nan)
+    assert text == schema.canonical_json_text(obj) + "\n" and "\r" not in text
+    assert isinstance(obj, dict) and set(obj) <= CONTRACT_NAMES, sorted(set(obj) - CONTRACT_NAMES)
+    required = {i["name"] for i in CONTRACT_DOC["fields"] if i["required"]}
+    assert required <= set(obj)
+    assert not set(obj) & set(CONTRACT_DOC["server_owned_fields"])
+    assert None not in obj.values() and not [v for v in obj.values() if isinstance(v, (dict, list))]
+    assert "script_text" not in obj and "script_text_truncated" not in obj          # script text is opt-in
+
+
+@pytest.mark.parametrize("stem", STEMS)
+def test_every_expected_event_validates_through_the_real_collector_event_model(stem):
+    parsed = schema.parse_collector_event(load_expected(stem))
+    assert parsed.canonical_bytes <= schema.MAX_EVENT_CANONICAL_BYTES
+    assert parsed.event.source_event_id == xml_facts(stem)["event_id"]
+
+
+@pytest.mark.parametrize("stem", STEMS)
+def test_expected_events_agree_with_their_xml_envelope_and_preserve_evidence_values(stem):
+    facts, expected = xml_facts(stem), load_expected(stem)
+    assert expected["host"] == facts["computer"] and expected["channel"] == facts["channel"]
+    assert expected["source_event_id"] == facts["event_id"] and expected["source_record_id"] == facts["record"]
+    assert expected["provider"] == facts["provider"]
+    assert expected["ts"] == facts["time"][:26] + "Z"                  # 7-digit ticks truncated to microseconds
+    for name in EVIDENCE_FIELDS:
+        if name in expected:
+            assert expected[name] in facts["texts"], (stem, name)      # byte-for-byte, no re-casing or trimming
+    for name in ("sha256", "md5", "imphash"):
+        if name in expected:
+            assert expected[name] == expected[name].lower()
+            assert any(expected[name] in text.lower() for text in facts["texts"]), (stem, name)
+
+
+def test_the_acceptable_fixtures_never_leak_script_text_without_opt_in():
+    ps = xml_facts("powershell-4104-scriptblock")
+    expected = load_expected("powershell-4104-scriptblock")
+    script = next(t for t in ps["texts"] if t.startswith("# synthetic fixture script block"))
+    assert expected["script_length"] == len(script)
+    import hashlib
+    assert expected["script_sha256"] == hashlib.sha256(script.encode("utf-8")).hexdigest()
+
+
+@pytest.fixture
+def ingest_conn(temp_db):
+    connection = sqlite3.connect(str(settings.db_path), isolation_level=None, timeout=5)
+    connection.row_factory = sqlite3.Row
+    yield connection
+    connection.close()
+
+
+def test_every_expected_event_is_accepted_by_the_real_ingest_service(ingest_conn):
+    events = [load_expected(s) for s in STEMS]
+    hosts = {e["host"] for e in events}
+    assert len(hosts) == 1
+    add_collector(ingest_conn, host=hosts.pop())
+    result = ingest_batch(ingest_conn, who(), body(events), NOW)
+    assert (result.event_count, result.accepted, result.duplicate, result.conflicting, result.rejected) == (
+        len(STEMS), len(STEMS), 0, 0, 0)
+    assert ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == len(STEMS)
+    assert ingest_conn.execute("SELECT COUNT(*) FROM ingest_rejections").fetchone()[0] == 0
+    replay = ingest_batch(ingest_conn, who(), body(events), NOW)
+    assert replay.replay and ingest_conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0] == len(STEMS)
+
+
+def test_stored_evidence_equals_the_expected_values_byte_for_byte(ingest_conn):
+    events = {s: load_expected(s) for s in STEMS}
+    add_collector(ingest_conn, host="LAB-WS01")
+    ingest_batch(ingest_conn, who(), body(list(events.values())), NOW)
+    columns = {"command_line": "command_line", "registry_value": "registry_value", "dns_result": "dns_result",
+               "file_path": "file_path", "sha256": "hash_sha256", "user": "username"}
+    for stem, event in events.items():
+        row = ingest_conn.execute("SELECT * FROM telemetry WHERE channel = ? AND source_record_id = ?",
+                                  (event["channel"], event["source_record_id"])).fetchone()
+        assert row is not None, stem
+        for field, column in columns.items():
+            if field in event:
+                assert row[column] == event[field], (stem, field)
+
+
+# ------------------------------- safety of the fixture files -----------------------------
+
+FIXTURE_FILES = sorted(EVENTS_DIR.glob("*.xml")) + sorted(EXPECTED_DIR.glob("*.json"))
+RESERVED_NETS = [ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
+ALLOWED_URLS = {"http://schemas.microsoft.com/win/2004/08/events/event",
+                "http://manifests.microsoft.com/win/2004/08/windows/eventlog"}
+UNSAFE_CONTENT = ("<!DOCTYPE", "<!ENTITY", "SYSTEM \"", "Invoke-", "IEX", "DownloadString", "FromBase64", "-EncodedCommand",
+                  " -enc ", "powershell.exe -", "cmd.exe /c powershell", "mshta", "regsvr32", "certutil", "bitsadmin",
+                  "curl ", "wget ", "net user", "schtasks", "Add-Type", "Start-Process", "<script")
+
+
+def test_fixture_files_are_utf8_lf_and_nonempty():
+    assert FIXTURE_FILES
+    for path in FIXTURE_FILES:
+        raw = path.read_bytes()
+        assert raw and b"\r" not in raw and b"\x00" not in raw and not raw.startswith(b"\xef\xbb\xbf"), path.name
+        raw.decode("utf-8")
+
+
+@pytest.mark.parametrize("path", FIXTURE_FILES, ids=lambda p: p.name)
+def test_fixtures_hold_no_credential_shaped_strings_or_secrets(path):
+    text = path.read_text(encoding="utf-8")
+    for pattern in (re.compile(schema._TOKEN_RE), re.compile(schema._COLLECTOR_ID_RE), re.compile(r"-----BEGIN"),
+                    re.compile(r"\bBearer\b", re.I), re.compile(r"(?i)(password|passwd|secret|api[_-]?key|token)\s*[=:]"),
+                    re.compile(r"AKIA[0-9A-Z]{16}"), re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.")):
+        assert not pattern.search(text), (path.name, pattern.pattern)
+    known = [c.value for c in Channel] + sorted(ALLOWED_URLS) + [
+        "Microsoft-Windows-Sysmon", "Microsoft-Windows-PowerShell", "Microsoft-Windows-Security-Auditing",
+        "Microsoft-Windows-Eventlog"]
+    scrubbed = text
+    for item in sorted(known, key=len, reverse=True):                  # public names are not secrets
+        scrubbed = scrubbed.replace(item, " ")
+    scrubbed = re.sub(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", " ", scrubbed)       # synthetic GUIDs
+    for opaque in re.findall(r"[A-Za-z0-9+/_\-]{32,}", scrubbed):
+        assert re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", opaque), (path.name, opaque)
+
+
+@pytest.mark.parametrize("path", FIXTURE_FILES, ids=lambda p: p.name)
+def test_fixtures_use_only_reserved_addresses_fictional_hosts_and_no_real_world_data(path):
+    text = path.read_text(encoding="utf-8")
+    for address in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text):
+        try:
+            parsed = ip_address(address)
+        except ValueError:
+            continue                                                  # a version string such as 10.0.22621.1
+        assert any(parsed in net for net in RESERVED_NETS), (path.name, address)
+    for url in re.findall(r"https?://[^\s\"'<>]+", text):
+        assert url in ALLOWED_URLS, (path.name, url)
+    assert "@" not in text.replace("xmlns", "")
+    for domain in re.findall(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ru|cn|info|biz|edu|gov|us|uk|de)\b", text, re.I):
+        low = domain.lower()
+        assert low.endswith(("example.com", "example.net", "example.org", "microsoft.com")) and (
+            not low.endswith("microsoft.com") or "schemas." in low or "manifests." in low), (path.name, domain)
+    assert re.findall(r"\.test\b", text) == [] or all(
+        d.endswith("example.test") for d in re.findall(r"[a-z0-9.-]+\.test\b", text))
+    assert "S-1-5-21-" not in text or all(sid.startswith("S-1-5-21-1-2-3-") for sid in re.findall(r"S-1-5-21-[0-9-]+", text))
+    for needle in UNSAFE_CONTENT:
+        assert needle not in text, (path.name, needle)
+
+
+def test_fixture_hosts_and_users_are_fictional_and_consistent():
+    hosts = {xml_facts(s)["computer"] for s in STEMS} | {load_expected(s)["host"] for s in STEMS}
+    assert hosts == {"LAB-WS01"}
+    users = {load_expected(s)["user"] for s in STEMS if "user" in load_expected(s)}
+    assert users <= {"LAB-WS01\\student1", "NT AUTHORITY\\NETWORK SERVICE"}
+
+
+def test_xml_fixtures_are_wellformed_event_documents_without_dtds():
+    for stem in STEMS:
+        root = load_xml(stem)
+        assert root.tag == "{" + NS["e"] + "}Event"
+        system = root.find("e:System", NS)
+        assert [c.tag.split("}")[1] for c in system][:3] == ["Provider", "EventID", "Version"]
+        assert root.find("e:EventData", NS) is not None or root.find("e:UserData", NS) is not None
+        text = (EVENTS_DIR / f"{stem}.xml").read_text(encoding="utf-8")
+        assert text.startswith('<?xml version="1.0" encoding="utf-8"?>\n') and text.count("<Event ") == 1

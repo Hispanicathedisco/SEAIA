@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon"/>
+    <EventID>1</EventID>
+    <Version>4</Version>
+    <Level>4</Level>
+    <Task>1</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8000000000000000</Keywords>
+    <TimeCreated SystemTime="2026-11-10T14:00:02.1234567Z"/>
+    <EventRecordID>1002</EventRecordID>
+    <Correlation/>
+    <Execution ProcessID="2048" ThreadID="3072"/>
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>LAB-WS01</Computer>
+    <Security UserID="S-1-5-18"/>
+  </System>
+  <EventData>
+    <Data Name="UtcTime">2026-11-10 14:00:02.123</Data>
+    <Data Name="ProcessGuid">{5c0e1a00-0000-4000-8000-00000000000c}</Data>
+    <Data Name="ProcessId">4420</Data>
+    <Data Name="Image">C:\Windows\System32\cmd.exe</Data>
+    <Data Name="CommandLine">cmd.exe /c echo synthetic-fixture-v4</Data>
+    <Data Name="CurrentDirectory">C:\Users\student1\</Data>
+    <Data Name="User">LAB-WS01\student1</Data>
+    <Data Name="LogonGuid">{5c0e1a00-0000-4000-8000-00000000005a}</Data>
+    <Data Name="LogonId">0x3e7</Data>
+    <Data Name="TerminalSessionId">1</Data>
+    <Data Name="IntegrityLevel">Medium</Data>
+    <Data Name="Hashes">SHA256=8dca2b837aa2a04fef543476d8d9136a3163300f743dfa90b38f77a5e6b0d81c,MD5=3ef42a8367bf777c1134df8bb8f53d16</Data>
+    <Data Name="ParentProcessId">1200</Data>
+    <Data Name="ParentImage">C:\Windows\explorer.exe</Data>
+    <Data Name="ParentCommandLine">C:\Windows\Explorer.EXE</Data>
+  </EventData>
+</Event>

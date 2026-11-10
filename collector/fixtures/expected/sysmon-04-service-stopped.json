@@ -1,0 +1,1 @@
+{"channel":"Microsoft-Windows-Sysmon/Operational","detail_code":"service_stopped","event_type":"sysmon_state","host":"LAB-WS01","provider":"Microsoft-Windows-Sysmon","source_event_id":4,"source_record_id":1006,"ts":"2026-11-10T14:00:06.123456Z"}

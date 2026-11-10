@@ -1,0 +1,1 @@
+{"channel":"Microsoft-Windows-Sysmon/Operational","detail_code":"error","event_type":"sysmon_state","host":"LAB-WS01","provider":"Microsoft-Windows-Sysmon","source_event_id":255,"source_record_id":1016,"ts":"2026-11-10T14:00:16.123456Z"}

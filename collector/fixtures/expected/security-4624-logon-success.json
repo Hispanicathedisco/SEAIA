@@ -1,0 +1,1 @@
+{"auth_result":"success","channel":"Security","event_type":"authentication","host":"LAB-WS01","logon_type":3,"provider":"Microsoft-Windows-Security-Auditing","source_event_id":4624,"source_record_id":3001,"src_ip":"192.0.2.50","src_port":51022,"ts":"2026-11-10T14:00:30.123456Z","user":"LAB-WS01\\student1"}
