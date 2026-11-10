@@ -20,13 +20,42 @@ function Test-SeaiaBearerToken {
     catch { return $false }
 }
 
+function Get-SeaiaDpapiTypes {
+    $protectedDataType = $null
+    $scopeType = $null
+    foreach ($assembly in [AppDomain]::CurrentDomain.GetAssemblies()) {
+        if ($assembly.GetName().Name -cne 'System.Security') { continue }
+        $protectedDataType = $assembly.GetType('System.Security.Cryptography.ProtectedData', $false, $false)
+        $scopeType = $assembly.GetType('System.Security.Cryptography.DataProtectionScope', $false, $false)
+        if ($null -ne $protectedDataType -and $null -ne $scopeType) { break }
+    }
+    if ($null -eq $protectedDataType -or $null -eq $scopeType) { throw 'dpapi_unavailable' }
+    return [pscustomobject]@{ ProtectedData=$protectedDataType; Scope=$scopeType }
+}
+
+function Invoke-SeaiaDpapi {
+    param([Parameter(Mandatory = $true)][ValidateSet('Protect','Unprotect')][string]$Operation,
+          [Parameter(Mandatory = $true)][byte[]]$Bytes,
+          [Parameter(Mandatory = $true)][ValidateSet('CurrentUser','LocalMachine')][string]$Scope)
+    $types = Get-SeaiaDpapiTypes
+    $scopeValue = [Enum]::Parse($types.Scope, $Scope)
+    $signature = [type[]]@([byte[]], [byte[]], $types.Scope)
+    $method = $types.ProtectedData.GetMethod($Operation, $signature)
+    if ($null -eq $method) { throw 'dpapi_unavailable' }
+    $arguments = New-Object object[] 3
+    $arguments[0] = $Bytes
+    $arguments[1] = $null
+    $arguments[2] = $scopeValue
+    try { return [byte[]]$method.Invoke($null, $arguments) }
+    catch { throw 'dpapi_failed' }
+}
+
 function Protect-SeaiaToken {
     param([Parameter(Mandatory = $true)][string]$Value,
           [ValidateSet('CurrentUser','LocalMachine')][string]$Scope = 'CurrentUser')
     if (-not (Test-SeaiaBearerToken $Value)) { throw 'token_invalid' }
     $bytes = (New-Object System.Text.UTF8Encoding($false, $true)).GetBytes($Value)
-    $dpapiScope = [Enum]::Parse([System.Security.Cryptography.DataProtectionScope, System.Security], $Scope)
-    try { return [System.Security.Cryptography.ProtectedData, System.Security]::Protect($bytes, $null, $dpapiScope) }
+    try { return Invoke-SeaiaDpapi -Operation Protect -Bytes $bytes -Scope $Scope }
     finally { [Array]::Clear($bytes, 0, $bytes.Length) }
 }
 
@@ -35,8 +64,7 @@ function Unprotect-SeaiaToken {
           [ValidateSet('CurrentUser','LocalMachine')][string]$Scope = 'CurrentUser')
     $plain = $null
     try {
-        $dpapiScope = [Enum]::Parse([System.Security.Cryptography.DataProtectionScope, System.Security], $Scope)
-        $plain = [System.Security.Cryptography.ProtectedData, System.Security]::Unprotect($ProtectedBytes, $null, $dpapiScope)
+        $plain = Invoke-SeaiaDpapi -Operation Unprotect -Bytes $ProtectedBytes -Scope $Scope
         $value = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($plain)
         if (-not (Test-SeaiaBearerToken $value)) { throw 'token_invalid' }
         return $value
