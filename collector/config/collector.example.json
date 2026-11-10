@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "server_url": "https://seaia.example.org:8443",
+  "channels": [
+    "Microsoft-Windows-Sysmon/Operational",
+    "Microsoft-Windows-PowerShell/Operational",
+    "Security"
+  ],
+  "collect_script_text": false,
+  "poll_interval_seconds": 30,
+  "heartbeat_interval_seconds": 60,
+  "page_max_records": 200,
+  "page_max_bytes": 8388608,
+  "batch_max_events": 200,
+  "batch_max_bytes": 1048576,
+  "queue_max_files": 200,
+  "queue_max_bytes": 67108864,
+  "queue_max_age_days": 7,
+  "dead_letter_max_bytes": 1048576,
+  "dead_letter_keep_files": 5,
+  "log_max_bytes": 5242880,
+  "log_keep_files": 5
+}

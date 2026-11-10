@@ -55,6 +55,13 @@ dist/
 .eggs/
 pip-wheel-metadata/
 
+# Collector runtime (PM1): local configuration, token storage, queue/checkpoint/dead-letter/temp data, logs.
+# The committed example, contract, fixtures, sources and tests are NOT matched.
+collector/config/collector.json
+collector/config/*.local.json
+collector/**/token.dat
+collector/data/
+collector/logs/
 # Logs and temporary files
 *.log
 *.tmp
