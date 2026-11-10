@@ -207,13 +207,13 @@ Describe 'Task 22 bounded queue and ACLs' {
             Set-SeaiaCollectorAcl -Path $path -ServiceIdentity $currentSid
             (Test-SeaiaCollectorAcl -Path $path -ServiceIdentity $currentSid) | Should -BeTrue
 
-            $acl = Get-Acl -LiteralPath $path
+            $acl = [System.IO.Directory]::GetAccessControl($path, [System.Security.AccessControl.AccessControlSections]::Access)
             $everyone = New-Object System.Security.Principal.SecurityIdentifier('S-1-1-0')
             $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($everyone,
                 [System.Security.AccessControl.FileSystemRights]::Read,
                 [System.Security.AccessControl.AccessControlType]::Allow)
             [void]$acl.AddAccessRule($rule)
-            Set-Acl -LiteralPath $path -AclObject $acl
+            [System.IO.Directory]::SetAccessControl($path, $acl)
             (Test-SeaiaCollectorAcl -Path $path -ServiceIdentity $currentSid) | Should -BeFalse
         }
 
