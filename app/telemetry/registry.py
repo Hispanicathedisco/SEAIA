@@ -474,6 +474,19 @@ def enroll(conn: sqlite3.Connection, code_candidate: object, now: NowArg, *,
     return _run_transaction(conn, work, before_commit)
 
 
+_OPEN_ENROLLMENT_EXISTS_SQL = ("SELECT 1 FROM collector_enrollments WHERE state = 'open' AND expires_ts > ? "
+                               "LIMIT 1")        # served by the partial index ix_enrollments_open
+
+
+def has_open_enrollment(conn: sqlite3.Connection, now: NowArg) -> bool:
+    """Is any enrollment code open and unexpired at ``now``? One indexed, read-only query.
+
+    Returns only a bool: no code, hash, enrollment id, collector id, or state is revealed. Persists
+    nothing. ``now`` must be an aware datetime (or a callable returning one), else ``invalid_argument``."""
+    at_ts = _ts(_resolve_now(now))
+    return _read(conn, lambda: conn.execute(_OPEN_ENROLLMENT_EXISTS_SQL, (at_ts,)).fetchone()) is not None
+
+
 def expire_open_enrollments(conn: sqlite3.Connection, now: NowArg, *,
                             before_commit: Optional[Callable[[sqlite3.Connection], None]] = None) -> int:
     """Housekeeping: mark open codes past their expiry as ``expired`` (they already cannot be used)."""

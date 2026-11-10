@@ -1179,3 +1179,100 @@ def test_integration_with_ingest_the_confirmed_collectors_label_is_the_host(conn
     result_ingest = ingest_batch(conn, AuthenticatedCollector(auth.collector_id), raw, T0)
     assert result_ingest.accepted == 1
     assert conn.execute("SELECT host FROM telemetry").fetchone()[0] == auth.host_label == "Win11-Lab"
+
+
+# ------------------------- has_open_enrollment (Task 17 correction) -------------------------
+
+def test_has_open_enrollment_is_false_with_no_enrollments(conn):
+    assert registry.has_open_enrollment(conn, T0) is False
+
+
+def test_has_open_enrollment_is_true_for_an_open_unexpired_code_and_returns_a_plain_bool(conn):
+    created = new(conn)
+    result = registry.has_open_enrollment(conn, at(minutes=1))
+    assert result is True and type(result) is bool
+    assert created.enrollment_code.reveal() not in repr(result)
+
+
+def test_has_open_enrollment_expiry_boundary_is_exclusive(conn):
+    created = new(conn)                                            # default TTL
+    expires = datetime.fromisoformat(created.expires_ts)
+    assert registry.has_open_enrollment(conn, expires - timedelta(microseconds=1)) is True
+    assert registry.has_open_enrollment(conn, expires) is False
+    assert registry.has_open_enrollment(conn, expires + timedelta(hours=1)) is False
+
+
+def test_has_open_enrollment_is_false_for_used_and_cancelled_codes(conn):
+    created = new(conn, "WS-USED")
+    enroll(conn, created.enrollment_code.reveal(), at(minutes=1))                  # used
+    assert registry.has_open_enrollment(conn, at(minutes=2)) is False
+    other = new(conn, "WS-CANCEL")
+    assert registry.has_open_enrollment(conn, at(minutes=2)) is True
+    revoke(conn, other.collector_id, at(minutes=2))                                 # cancelled
+    assert registry.has_open_enrollment(conn, at(minutes=3)) is False
+    states = {r[0] for r in conn.execute("SELECT state FROM collector_enrollments")}
+    assert states == {"used", "cancelled"}
+
+
+def test_has_open_enrollment_sees_any_one_of_several_open_codes(conn):
+    new(conn, "WS-A")
+    second = new(conn, "WS-B")
+    enroll(conn, second.enrollment_code.reveal(), at(minutes=1))
+    assert registry.has_open_enrollment(conn, at(minutes=2)) is True
+
+
+def test_has_open_enrollment_writes_nothing(conn):
+    new(conn)
+    before = snapshot(conn)
+    statements = []
+    conn.set_trace_callback(statements.append)
+    for moment in (T0, at(minutes=5), at(days=2)):
+        registry.has_open_enrollment(conn, moment)
+    conn.set_trace_callback(None)
+    assert snapshot(conn) == before
+    assert not conn.in_transaction
+    assert statements and all(s.lstrip().upper().startswith("SELECT") for s in statements)
+
+
+def test_has_open_enrollment_does_not_expire_or_change_rows_even_when_codes_are_stale(conn):
+    new(conn)
+    before = snapshot(conn)
+    assert registry.has_open_enrollment(conn, at(days=30)) is False
+    assert snapshot(conn) == before                                # the stale 'open' row is untouched
+
+
+@pytest.mark.parametrize("bad", [datetime(2026, 11, 10, 15, 0, 0), "2026-11-10T15:00:00+00:00", 5, None, b"x"])
+def test_has_open_enrollment_requires_an_aware_datetime(conn, bad):
+    new(conn)
+    before = snapshot(conn)
+    with pytest.raises(RegistryError) as info:
+        registry.has_open_enrollment(conn, bad)
+    assert info.value.code == "invalid_argument"
+    assert snapshot(conn) == before
+
+
+def test_has_open_enrollment_accepts_a_clock_callable_and_other_offsets(conn):
+    new(conn)
+    assert registry.has_open_enrollment(conn, lambda: T0) is True
+    assert registry.has_open_enrollment(conn, T0.astimezone(timezone(timedelta(hours=9)))) is True
+
+
+def test_has_open_enrollment_refuses_a_caller_transaction_and_reports_busy_as_a_typed_error(temp_db):
+    path = str(settings.db_path)
+    setup = sqlite3.connect(path, isolation_level=None)
+    setup.row_factory = sqlite3.Row
+    create_collector(setup, "Lab", "WS-BUSY", T0)
+    setup.execute("BEGIN")
+    with pytest.raises(RegistryError) as info:
+        registry.has_open_enrollment(setup, T0)
+    assert info.value.code == "in_transaction"
+    setup.execute("ROLLBACK")
+    setup.close()
+
+
+def test_the_open_enrollment_query_is_one_fixed_read_with_a_bound_parameter():
+    sql = registry._OPEN_ENROLLMENT_EXISTS_SQL
+    assert sql.upper().count("SELECT") == 1 and "LIMIT 1" in sql and sql.count("?") == 1
+    for verb in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "PRAGMA", "BEGIN"):
+        assert verb not in sql.upper()
+    assert "{" not in sql and "%" not in sql
