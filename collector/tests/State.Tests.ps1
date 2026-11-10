@@ -28,7 +28,9 @@ BeforeAll {
 
     function Add-TestLocalRejections {
         $fixture = Join-Path (Join-Path $script:Collector 'fixtures\queue') 'oversized-page.local-rejections.json'
-        foreach ($record in @(ConvertFrom-Json ([System.IO.File]::ReadAllText($fixture)))) {
+        $records = ConvertFrom-Json ([System.IO.File]::ReadAllText($fixture))
+        for ($index = 0; $index -lt $records.Count; $index += 1) {
+            $record = $records[$index]
             [void](Write-SeaiaLocalRejection -LedgerPath $script:Ledger -CounterPath $script:Counter -Channel $record.channel `
                 -SourceRecordId $record.source_record_id -Field $record.field -OriginalChars $record.original_chars `
                 -OriginalBytes $record.original_bytes -ValueSha256 $record.value_sha256 -Timestamp '2026-11-10T14:04:30Z')
@@ -111,7 +113,9 @@ Describe 'dead-letter durability, privacy and idempotency' {
                 -Index 0 -Outcome 'rejected' -Code 'invalid_type' -ContentSha16 ('a' * 16) -Channel $script:Channel `
                 -SourceRecordId $_ -Timestamp '2026-11-10T14:00:00Z')
         }
-        @(Get-ChildItem -LiteralPath (Split-Path $script:Ledger) -Filter 'ledger.jsonl.*').Count | Should -BeLessOrEqual 5
+        $backups = @(Get-ChildItem -LiteralPath (Split-Path $script:Ledger) | Where-Object { $_.Name -match '^ledger\.jsonl\.[0-9]+$' })
+        $backups.Count | Should -BeLessOrEqual 5
+        @($backups | Where-Object { [int]($_.Name.Replace('ledger.jsonl.', '')) -gt 5 }).Count | Should -Be 0
         $script:SeaiaLedgerLimit = 1MB
     }
 }
