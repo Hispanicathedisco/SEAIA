@@ -13,9 +13,10 @@ function Test-SeaiaCertificateTrust {
     $hasher = [Security.Cryptography.SHA256]::Create()
     try { $actual = ([BitConverter]::ToString($hasher.ComputeHash($Certificate.RawData))).Replace('-','') }
     finally { $hasher.Dispose() }
-    if ($null -ne $ExpectedSha256 -and $actual -cne $ExpectedSha256.ToUpperInvariant()) { return $false }
+    $hasPin = -not [string]::IsNullOrEmpty($ExpectedSha256)
+    if ($hasPin -and $actual -cne $ExpectedSha256.ToUpperInvariant()) { return $false }
     if ($ChainTrusted) { return $true }
-    return $AllowPinnedUntrustedLabCertificate -and $null -ne $ExpectedSha256 -and $actual -ceq $ExpectedSha256.ToUpperInvariant()
+    return $AllowPinnedUntrustedLabCertificate -and $hasPin -and $actual -ceq $ExpectedSha256.ToUpperInvariant()
 }
 
 function New-SeaiaStrictCertificateCallback {
@@ -47,7 +48,7 @@ function New-SeaiaHttpHandler {
     $handler.AllowAutoRedirect = $false
     $handler.UseProxy = $UseSystemProxy
     try { $handler.SslProtocols = [Security.Authentication.SslProtocols]::Tls12 } catch { throw 'tls12_unavailable' }
-    if ($null -ne $ExpectedSha256 -or $AllowPinnedUntrustedLabCertificate) {
+    if (-not [string]::IsNullOrEmpty($ExpectedSha256) -or $AllowPinnedUntrustedLabCertificate) {
         if ($null -eq $handler.PSObject.Properties['ServerCertificateCustomValidationCallback']) { throw 'tls_pin_unsupported' }
         $handler.ServerCertificateCustomValidationCallback = New-SeaiaStrictCertificateCallback $ExpectedSha256 $AllowPinnedUntrustedLabCertificate
     }

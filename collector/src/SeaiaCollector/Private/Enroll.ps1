@@ -23,8 +23,8 @@ function Protect-SeaiaToken {
           [ValidateSet('CurrentUser','LocalMachine')][string]$Scope = 'CurrentUser')
     if (-not (Test-SeaiaBearerToken $Value)) { throw 'token_invalid' }
     $bytes = (New-Object System.Text.UTF8Encoding($false, $true)).GetBytes($Value)
-    $dpapiScope = [Enum]::Parse([System.Security.Cryptography.DataProtectionScope], $Scope)
-    try { return [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, $dpapiScope) }
+    $dpapiScope = [Enum]::Parse([System.Security.Cryptography.DataProtectionScope, System.Security], $Scope)
+    try { return [System.Security.Cryptography.ProtectedData, System.Security]::Protect($bytes, $null, $dpapiScope) }
     finally { [Array]::Clear($bytes, 0, $bytes.Length) }
 }
 
@@ -33,8 +33,8 @@ function Unprotect-SeaiaToken {
           [ValidateSet('CurrentUser','LocalMachine')][string]$Scope = 'CurrentUser')
     $plain = $null
     try {
-        $dpapiScope = [Enum]::Parse([System.Security.Cryptography.DataProtectionScope], $Scope)
-        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect($ProtectedBytes, $null, $dpapiScope)
+        $dpapiScope = [Enum]::Parse([System.Security.Cryptography.DataProtectionScope, System.Security], $Scope)
+        $plain = [System.Security.Cryptography.ProtectedData, System.Security]::Unprotect($ProtectedBytes, $null, $dpapiScope)
         $value = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($plain)
         if (-not (Test-SeaiaBearerToken $value)) { throw 'token_invalid' }
         return $value

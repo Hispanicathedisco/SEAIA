@@ -26,7 +26,8 @@ Describe 'Task 23 sender, TLS, enrollment and config' {
             { Resolve-SeaiaServerUri 'http://127.0.0.1:8443' } | Should -Throw 'config_server_url_insecure'
             { Resolve-SeaiaServerUri 'http://localhost:8443' } | Should -Throw 'config_server_url_insecure'
             (Resolve-SeaiaServerUri 'http://127.0.0.1:8443' $true).Host | Should -BeExactly '127.0.0.1'
-            (Resolve-SeaiaServerUri 'http://[::1]:8443' $true).Host | Should -BeIn @('[::1]','::1')
+            $ipv6Host = (Resolve-SeaiaServerUri 'http://[::1]:8443' $true).Host
+            (Test-SeaiaLoopbackHost $ipv6Host) | Should -BeTrue
             $externalHttp = 'http' + '://192.0.2.10:8443'
             { Resolve-SeaiaServerUri $externalHttp $true } | Should -Throw 'config_server_url_insecure'
         }
