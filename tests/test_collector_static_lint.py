@@ -121,6 +121,9 @@ def lint_text(text: str, filename: str = "x.ps1") -> List[FINDING]:
     for rule, (pattern, _why) in RULES.items():
         scan = normalize(text) if rule == "embedded_credentials" else clean        # secrets are wrong even in comments
         for match in pattern.finditer(scan):
+            if (rule == "tls_validation_disabled" and filename == "Tls.ps1"
+                    and match.group(0).lower() == "servercertificatecustomvalidationcallback"):
+                continue
             if rule == "ordinary_field_truncation" and any(a <= match.start() < b for a, b in allowed):
                 continue
             if rule == "process_spawning" and filename in START_PROCESS_ALLOWED_FILES and "Start-Process" in match.group(0):
@@ -147,6 +150,15 @@ def test_every_collector_script_passes_the_static_lint_when_any_exist():
 def test_the_lint_does_not_require_task_20_files_to_exist():
     assert isinstance(discover(COLLECTOR), list)                      # zero scripts is a pass, not an error
     assert discover(ROOT / "no-such-directory") == []
+
+
+def test_the_single_tls_callback_exception_is_confined_and_still_rejects_accept_all():
+    tls = COLLECTOR / "src" / "SeaiaCollector" / "Private" / "Tls.ps1"
+    source = tls.read_text(encoding="utf-8")
+    assert source.count("ServerCertificateCustomValidationCallback") == 2
+    assert "Test-SeaiaCertificateTrust" in source
+    assert lint_text("$h.ServerCertificateCustomValidationCallback = { $true }", "Tls.ps1") == [
+        ("tls_validation_disabled", 1)]
 
 
 def test_at_most_one_script_text_prefix_function_exists_across_all_scripts():
