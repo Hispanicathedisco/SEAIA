@@ -128,6 +128,18 @@ Describe 'Task 23 sender, TLS, enrollment and config' {
             { ConvertTo-SeaiaBoundedResponseText ([byte[]](1,2,3)) 2 } | Should -Throw 'response_too_large'
             { ConvertTo-SeaiaBoundedResponseText ([byte[]](0xC3,0x28)) 10 } | Should -Throw 'response_invalid_utf8'
         }
+        It 'preserves a null enrollment bearer while rejecting an empty token' {
+            $client = New-Object System.Net.Http.HttpClient
+            $client.Timeout = [TimeSpan]::FromMilliseconds(250)
+            try {
+                $result = Invoke-SeaiaRequest -Client $client -Uri ([uri]'http://127.0.0.1:1/') `
+                    -BodyBytes ([byte[]](123,125)) -BearerValue $null
+                $result.code | Should -BeExactly 'transport_error'
+                { Invoke-SeaiaRequest -Client $client -Uri ([uri]'http://127.0.0.1:1/') `
+                    -BodyBytes ([byte[]](123,125)) -BearerValue '' } | Should -Throw 'token_invalid'
+            }
+            finally { $client.Dispose() }
+        }
     }
 
     Context 'enrollment, token storage and redaction' {

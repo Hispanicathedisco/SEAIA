@@ -43,15 +43,15 @@ function Invoke-SeaiaRequest {
     param([Parameter(Mandatory = $true)][System.Net.Http.HttpClient]$Client,
           [Parameter(Mandatory = $true)][uri]$Uri,
           [Parameter(Mandatory = $true)][byte[]]$BodyBytes,
-          [AllowNull()][string]$BearerValue,
+          [AllowNull()][object]$BearerValue,
           [int]$MaximumResponseBytes = 262144)
     $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, $Uri)
     try {
         $request.Content = New-Object System.Net.Http.ByteArrayContent -ArgumentList (,$BodyBytes)
         $request.Content.Headers.ContentType = New-Object System.Net.Http.Headers.MediaTypeHeaderValue('application/json')
         if ($null -ne $BearerValue) {
-            if (-not (Test-SeaiaBearerToken $BearerValue)) { throw 'token_invalid' }
-            $request.Headers.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer', $BearerValue)
+            if ($BearerValue -isnot [string] -or -not (Test-SeaiaBearerToken ([string]$BearerValue))) { throw 'token_invalid' }
+            $request.Headers.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer', ([string]$BearerValue))
         }
         try { $response = $Client.SendAsync($request).GetAwaiter().GetResult() }
         catch { return [pscustomobject]@{ ok=$false; code='transport_error'; retryable=$true; status=0; text='' } }
