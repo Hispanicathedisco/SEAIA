@@ -147,7 +147,7 @@ function Assert-SeaiaLayoutVolumes {
 # Deletion is allowed ONLY inside the exact SEAIA roots of the layout. The path is fully resolved first
 # ("..", mixed separators), reparse points anywhere in the tree are refused, and the walk is bounded.
 function Test-SeaiaOwnedPath {
-    param([Parameter(Mandatory = $true)]$Layout, [Parameter(Mandatory = $true)][string]$Path)
+    param([Parameter(Mandatory = $true)]$Layout, [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path) -or $Path.StartsWith('\\')) { return $false }
     $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
     foreach ($root in $Layout.Owned) {
