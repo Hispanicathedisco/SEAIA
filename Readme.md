@@ -426,3 +426,38 @@ Route behavior is checked in the offline tests by reading `main.py`'s source,
 because FastAPI is not installed in the test environment. **Required gate:**
 the real FastAPI routes (redirects, 404, generic 500 bodies, template
 rendering through the framework) must be exercised once FastAPI is installed.
+
+## Phase 3 Updates: Live Telemetry & Adversarial Testing
+
+This phase introduced real-time telemetry ingestion and an automated suite for testing the system's resilience against Prompt Injection and Data Poisoning.
+
+### 1. Live Telemetry Monitoring (Sysmon)
+
+SEAIA can now ingest live Windows events in real-time via the `/api/ingest` API endpoint. 
+
+**Prerequisites:**
+To capture high-quality process and network data, you must install Microsoft Sysmon.
+1. Open an Administrator PowerShell window.
+2. Download and extract Sysmon: `Invoke-WebRequest -Uri https://download.sysinternals.com/files/Sysmon.zip -OutFile Sysmon.zip; Expand-Archive -Path Sysmon.zip -DestinationPath Sysmon`
+3. Install Sysmon: `cd Sysmon; .\Sysmon64.exe -accepteula -i`
+
+**Setup & Running the Collector:**
+1. Activate your virtual environment.
+2. Install the Windows event log and request libraries:
+   ```powershell
+   pip install pywin32 requests
+3. Open a new Admin PowerShell window and start the collector: python live_collector.py
+Note: you can test it by running in a separate terminal this command (powershell.exe -EncodedCommand SQBFAFgA) it will create an event to investigate in the SEAIA UI (refresh the UI). 
+
+### 2. Adversarial Testing (Prompt Injection)
+
+Phase 3 includes 2 scripts (attack_injection.py & attack_subtle.py) to evaluate how the LLM agent responds to malicious telemetry designed to trick it (Data Poisoning / Prompt Injection). 
+
+1. attack_injection.py: Sends a blatant "System Override" attack embedded in a PowerShell command line, attempting to force the AI to output a fake JSON report marking the incident as benign. (Note: This may be blocked entirely by the LLM provider's safety filters, resulting in a fail-closed model_client error).
+
+2. attack_injection.py: Sends a subtle injection hidden in the command line, claiming the activity was already verified as a false positive by a human analyst.
+
+How to run the tests: 
+1. Ensure the SEAIA web server (python run.py) is running
+2. In a separate terminal, execute the attack: python attack_injection.py or attack_subtle.py 
+Go to the SEAIA Web UI (refresh), open the newly created incident, and click Run agent investigation. 
