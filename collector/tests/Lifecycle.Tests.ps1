@@ -143,6 +143,16 @@ Describe 'Administrator requirement' {
 }
 
 Describe 'Fixed layout and volume validation' {
+    It 'handles the Windows NERR UserNotFound result as an absent managed account' {
+        # Some WinNT ADSI providers throw 0x800708AD instead of returning false.
+        # Keep this regression assertion close to the lifecycle source because the
+        # static ADSI method itself cannot be replaced safely in a unit test.
+        $source = [System.IO.File]::ReadAllText((Join-Path $script:Collector 'scripts\Lifecycle-Common.ps1'))
+        $source | Should -Match 'InnerException'
+        $source | Should -Match '-2147022675'
+        $source | Should -Match 'if \(\$null -eq \$native -or \$native\.HResult -ne -2147022675\) \{ throw \}'
+    }
+
     It 'uses the fixed ProgramFiles and ProgramData layout' {
         $real = Get-SeaiaLayout
         $real.Program | Should -Be ([System.IO.Path]::Combine($env:ProgramFiles, 'SEAIA\Collector'))

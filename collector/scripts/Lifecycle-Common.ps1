@@ -255,7 +255,17 @@ function Get-SeaiaGroupName {
 function Get-SeaiaServiceAccountInfo {
     param([Parameter(Mandatory = $true)][string]$Name)
     $path = 'WinNT://' + $env:COMPUTERNAME + '/' + $Name + ',user'
-    if (-not [ADSI]::Exists($path)) { return [pscustomobject]@{ Exists = $false; Managed = $false; Enabled = $false; Members = @{} } }
+    try { $exists = [ADSI]::Exists($path) }
+    catch {
+        # WinNT ADSI is inconsistent across Windows builds: a missing local user may
+        # return false or throw NERR_UserNotFound (0x800708AD). Treat only that exact
+        # native result as "absent"; every other directory-service failure remains
+        # fail-closed and is handled by the install account phase.
+        $native = $_.Exception.InnerException
+        if ($null -eq $native -or $native.HResult -ne -2147022675) { throw }
+        $exists = $false
+    }
+    if (-not $exists) { return [pscustomobject]@{ Exists = $false; Managed = $false; Enabled = $false; Members = @{} } }
     $user = [ADSI]$path
     $managed = ([string]$user.Description.Value -ceq $script:SeaiaAccountMarker)
     $enabled = (([int]$user.UserFlags.Value -band 2) -eq 0)
