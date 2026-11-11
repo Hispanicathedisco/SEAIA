@@ -5,6 +5,8 @@
 # application, administrator check) is a small wrapper that is MOCKED here; all files live in a temporary
 # directory. An ordinary run creates no account, no scheduled task and no system directory.
 
+Describe 'Task 25 collector lifecycle' {
+
 BeforeAll {
     $script:Collector = Split-Path -Parent $PSScriptRoot
     . (Join-Path $script:Collector 'scripts\Lifecycle-Common.ps1')
@@ -752,4 +754,5 @@ Describe 'Script hygiene and recorded decisions' {
         $definition.Arguments.Contains('Bypass') | Should -BeFalse
         $definition.Arguments.Contains('Policy') | Should -BeFalse
     }
+}
 }

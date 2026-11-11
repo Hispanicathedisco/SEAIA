@@ -75,7 +75,7 @@ function Add-SeaiaSourcePageToQueue {
                 [void](Write-SeaiaLocalRejection -LedgerPath $Context.LedgerPath -CounterPath $Context.CounterPath `
                     -Channel $Channel -SourceRecordId $record.RecordId -Field ([string]$rejection.Field) `
                     -OriginalChars ([long]$rejection.OriginalChars) -OriginalBytes ([long]$rejection.OriginalBytes) `
-                    -ValueSha256 ([string]$rejection.ValueSha256) -Timestamp ([datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ'))
+                    -ValueSha256 ([string]$rejection.ValueSha256) -Timestamp ([datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')))
                 $Context.Counters.dead_lettered += 1
             }
         }
