@@ -1,3 +1,5 @@
+using assembly System.Net.Http
+
 # Tls.ps1 - strict TLS policy for the outbound-only collector (PM1 Task 23).
 
 function Test-SeaiaCertificateTrust {

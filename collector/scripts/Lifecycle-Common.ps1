@@ -885,7 +885,7 @@ function Invoke-SeaiaCollectorEnrollment {
     try {
         $handler = New-SeaiaHttpHandler -UseSystemProxy $Config.validated_use_system_proxy -ExpectedSha256 $Config.validated_server_cert_sha256 `
             -AllowPinnedUntrustedLabCertificate $Config.validated_lab_certificate_fallback
-        $client = New-Object System.Net.Http.HttpClient($handler)
+        $client = New-Object System.Net.Http.HttpClient -ArgumentList (,$handler)
         $client.Timeout = [TimeSpan]::FromSeconds(30)
         [void](Invoke-SeaiaEnrollment -Client $client -ServerUri $Config.validated_server_uri -EnrollmentCode $plain `
             -CollectorVersion '1.0.0' -TokenPath $Layout.TokenFile -Scope LocalMachine)

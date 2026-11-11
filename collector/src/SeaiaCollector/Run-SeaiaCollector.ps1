@@ -21,7 +21,7 @@ $script:SeaiaLedgerBackups = [int]$config.dead_letter_keep_files
 $handler = New-SeaiaHttpHandler -UseSystemProxy $config.validated_use_system_proxy `
     -ExpectedSha256 $config.validated_server_cert_sha256 `
     -AllowPinnedUntrustedLabCertificate $config.validated_lab_certificate_fallback
-$client = New-Object System.Net.Http.HttpClient($handler)
+$client = New-Object System.Net.Http.HttpClient -ArgumentList (,$handler)
 $client.Timeout = [TimeSpan]::FromSeconds(60)
 $context = [pscustomobject]@{
     Config=$config; Client=$client; Token=(Read-SeaiaProtectedToken (Join-Path $dataRoot 'data\token.dat'));
