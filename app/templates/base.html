@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SEAIA — Security Endpoint AI Agent</title>
+  <link rel="stylesheet" href="/static/seaia.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <span class="brand-text">
+          <span class="brand-name">SEAIA</span>
+          <span class="brand-sub">Security Endpoint AI Agent</span>
+        </span>
+      </div>
+      <nav class="nav" aria-label="Primary">
+        <a class="nav-link" href="/"{% block nav_incidents %}{% endblock %}>Incidents</a>
+        <a class="nav-link" href="/upload"{% block nav_upload %}{% endblock %}>Upload Telemetry</a>
+      </nav>
+      <p class="signed-in">Signed in as <strong>{{ user }}</strong></p>
+    </aside>
+    <main id="main" class="content" tabindex="-1">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

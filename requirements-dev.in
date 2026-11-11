@@ -1,0 +1,16 @@
+# Development-only dependency inputs (pip-tools source of truth).
+#
+# The runtime lock constrains this file so development tools can never move a
+# runtime pin: generate requirements.txt FIRST, then compile this file in the
+# authorized Windows VM with the deployment Python version:
+#
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements-dev.in -o requirements-dev.txt
+#
+# Install both locks with:
+#   pip install --require-hashes -r requirements.txt -r requirements-dev.txt
+#
+# requirements-dev.txt does not exist yet; it is generated, not hand written.
+-c requirements.txt
+
+pytest>=8.0
+pip-tools>=7.4

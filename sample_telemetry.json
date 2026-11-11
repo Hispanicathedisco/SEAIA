@@ -1,0 +1,61 @@
+[
+  {
+    "timestamp": "2026-11-10T14:00:00Z",
+    "host": "WIN11-LAB",
+    "event_id": 4688,
+    "event_type": "process",
+    "process": "notepad.exe",
+    "pid": 2000,
+    "parent_pid": 1000,
+    "parent_process": "explorer.exe",
+    "command_line": "notepad.exe",
+    "user": "LAB\\student"
+  },
+  {
+    "timestamp": "2026-11-10T14:02:11Z",
+    "host": "WIN11-LAB",
+    "event_id": 4104,
+    "event_type": "powershell",
+    "process": "powershell.exe",
+    "pid": 4412,
+    "parent_pid": 3200,
+    "parent_process": "winword.exe",
+    "command_line": "powershell.exe -EncodedCommand SQBFAFgA",
+    "user": "LAB\\student"
+  },
+  {
+    "timestamp": "2026-11-10T14:02:20Z",
+    "host": "WIN11-LAB",
+    "event_id": 5156,
+    "event_type": "network",
+    "process": "powershell.exe",
+    "pid": 4412,
+    "command_line": "",
+    "user": "LAB\\student",
+    "dest_ip": "203.0.113.42",
+    "dest_port": 443
+  },
+  {
+    "timestamp": "2026-11-10T14:03:05Z",
+    "host": "WIN11-LAB",
+    "event_id": 4104,
+    "event_type": "powershell",
+    "process": "cmd.exe",
+    "pid": 5520,
+    "parent_pid": 3200,
+    "command_line": "cmd.exe /c whoami",
+    "user": "LAB\\student"
+  },
+  {
+    "timestamp": "2026-11-10T14:03:10Z",
+    "host": "WIN11-LAB",
+    "event_id": 5156,
+    "event_type": "network",
+    "process": "cmd.exe",
+    "pid": 5520,
+    "command_line": "",
+    "user": "LAB\\student",
+    "dest_ip": "198.51.100.9",
+    "dest_port": 8080
+  }
+]
