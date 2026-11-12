@@ -30,7 +30,11 @@ function Get-SeaiaSourcePage {
         $page.Add([pscustomobject]@{ RecordId=[long]$record.RecordId; Xml=$xml })
         $bytes += $size
     }
-    return ,$page.ToArray()
+    # Let PowerShell enumerate the records here.  Callers wrap this function in
+    # @(...), which preserves the required zero/one/many result shape.  A unary
+    # comma here creates a nested Object[]; the production pipeline then sees
+    # the inner array as one record and cannot obtain a scalar RecordId.
+    return $page.ToArray()
 }
 
 function Get-SeaiaNextBatchSequence {

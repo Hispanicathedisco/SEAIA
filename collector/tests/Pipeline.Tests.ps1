@@ -36,6 +36,19 @@ Describe 'Task 24B production collector pipeline' {
         { Get-SeaiaEventIds 'Unknown' } | Should -Throw 'pipeline_channel_invalid'
     }
 
+    It 'returns source records as a flat collection for range construction' {
+        $first = [pscustomobject]@{ RecordId=101 }
+        $first | Add-Member ScriptMethod ToXml { '<Event />' }
+        $second = [pscustomobject]@{ RecordId=102 }
+        $second | Add-Member ScriptMethod ToXml { '<Event />' }
+        Mock Get-WinEvent { @($first, $second) }
+
+        $page = @(Get-SeaiaSourcePage 'Security' 0 10 1048576)
+
+        $page.Count | Should -Be 2
+        @($page.RecordId) | Should -Be @(101, 102)
+    }
+
     It 'builds a strict zero-event envelope with a local sequence' {
         $text = New-SeaiaBatchBody 7 'batch-0123456789abcdef0123456789abcdef' @() ([datetime]'2026-11-10T12:00:00Z')
         $body = ConvertFrom-Json $text
