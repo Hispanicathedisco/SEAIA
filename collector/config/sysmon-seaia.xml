@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <CheckRevocation>True</CheckRevocation>
+  <EventFiltering>
+    <!-- Process creation and DNS are required for SEAIA's core detections. -->
+    <ProcessCreate onmatch="exclude" />
+    <DnsQuery onmatch="exclude" />
+
+    <!-- Collect network activity, excluding local collector/server traffic. -->
+    <NetworkConnect onmatch="exclude">
+      <DestinationIp condition="is">127.0.0.1</DestinationIp>
+      <DestinationIp condition="is">::1</DestinationIp>
+    </NetworkConnect>
+
+    <!-- Limit file telemetry to executable and script-bearing extensions. -->
+    <FileCreate onmatch="include">
+      <TargetFilename condition="end with">.exe</TargetFilename>
+      <TargetFilename condition="end with">.dll</TargetFilename>
+      <TargetFilename condition="end with">.ps1</TargetFilename>
+      <TargetFilename condition="end with">.bat</TargetFilename>
+      <TargetFilename condition="end with">.cmd</TargetFilename>
+      <TargetFilename condition="end with">.vbs</TargetFilename>
+      <TargetFilename condition="end with">.js</TargetFilename>
+    </FileCreate>
+
+    <!-- Persistence-relevant registry locations only. -->
+    <RegistryEvent onmatch="include">
+      <TargetObject condition="contains">\CurrentVersion\Run</TargetObject>
+      <TargetObject condition="contains">\CurrentVersion\RunOnce</TargetObject>
+      <TargetObject condition="contains">\Services\</TargetObject>
+    </RegistryEvent>
+  </EventFiltering>
+</Sysmon>

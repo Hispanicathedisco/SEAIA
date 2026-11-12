@@ -37,6 +37,23 @@ Exit codes: 0 ok; 10 not administrator; 11 path invalid; 12 volume invalid; 13 a
 25 no previous version; 26 checkpoint corrupt; 27 downloaded package blocked; 30 task missing;
 31 task start failed; 99 unexpected.
 
+## Recommended Windows audit policy
+
+The collector does not install Sysmon or change Windows audit policy. Prepare each endpoint before relying on
+live detections:
+
+1. Enable successful **Process Creation** auditing and command-line inclusion.
+2. Enable PowerShell Script Block Logging.
+3. Install a current, Microsoft-signed Sysmon build with
+   `Sysmon64.exe -accepteula -i .\collector\config\sysmon-seaia.xml` from an elevated PowerShell.
+4. Run `Test-SeaiaCollectorHealth.ps1` and confirm the Sysmon, PowerShell and Security sources are readable.
+
+The supplied `config\sysmon-seaia.xml` collects process creation, DNS and non-loopback network connections,
+plus a bounded set of executable/script file creates and persistence-related registry changes. Loopback
+network events are excluded so a same-host SEAIA deployment does not ingest its own collector API traffic.
+Review the policy against local retention, privacy and performance requirements before organization-wide use.
+The tested development baseline is Sysmon 15.14; production deployment should use an approved, signed version.
+
 ## Recorded decisions
 
 - **Service account.** `svc-seaia-collector` is a local account created with a 40-character password from
