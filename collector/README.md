@@ -34,7 +34,8 @@ All scripts refuse to run without Administrator rights (exit 10) and print only 
 Exit codes: 0 ok; 10 not administrator; 11 path invalid; 12 volume invalid; 13 account; 14 ACL; 15 copy;
 16 config invalid; 17 channel access; 18 scheduled task; 19 enrollment; 20 package or runner missing;
 21 not installed; 22 unsupported checkpoint version; 23 lock not released in time; 24 upgrade rolled back;
-25 no previous version; 26 checkpoint corrupt; 30 task missing; 31 task start failed; 99 unexpected.
+25 no previous version; 26 checkpoint corrupt; 27 downloaded package blocked; 30 task missing;
+31 task start failed; 99 unexpected.
 
 ## Recorded decisions
 
@@ -44,8 +45,9 @@ Exit codes: 0 ok; 10 not administrator; 11 path invalid; 12 volume invalid; 13 a
   returned. It is not a member of Users, Administrators or Remote Desktop Users; it is added to
   **Event Log Readers** only.
 - **Logon rights.** Without Users membership the account has no interactive logon on a default client
-  configuration. Registering the scheduled task with this account grants it "log on as a batch job". The
-  scripts do NOT edit local security policy (no "deny interactive logon" right is written automatically):
+  configuration. The installer preserves the existing batch-logon (`SeBatchLogonRight`) assignment, adds only the SEAIA
+  service-account SID, and verifies the result before registering the task. Uninstall removes only that SID.
+  The scripts do NOT add a "deny interactive logon" right automatically:
   changing user-rights assignments is a policy change the operator should apply through Group Policy or
   `secpol.msc` (`Deny log on locally`, `Deny log on through Remote Desktop Services` for `svc-seaia-collector`).
   The health script reports `account_overprivileged` if the account ever gains Users or Administrators membership.
@@ -59,7 +61,10 @@ Exit codes: 0 ok; 10 not administrator; 11 path invalid; 12 volume invalid; 13 a
   no execution time limit, `StartWhenAvailable`, run level limited.
 - **Execution policy.** The task runs `powershell.exe -NoProfile -NonInteractive -File <runner>` with NO
   `-ExecutionPolicy` override, so the machine policy applies. Under `AllSigned` the package must be signed
-  before install; the scripts never change execution policy. Under Constrained Language Mode the DPAPI and
+  before install; the scripts never change execution policy. A package carrying Windows downloaded-file
+  (`Zone.Identifier`) metadata is refused with exit 27 before the installer changes the machine. After
+  verifying the ZIP source, the operator must explicitly run `Unblock-File` on the extracted package and
+  retry. Under Constrained Language Mode the DPAPI and
   ADSI calls are not available and the install fails closed.
 - **Token.** Enrollment uses the existing protected-token functions with DPAPI `LocalMachine` scope (the
   administrator who enrolls is not the service account, so `CurrentUser` scope would be unreadable to the

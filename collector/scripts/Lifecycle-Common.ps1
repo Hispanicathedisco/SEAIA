@@ -3,7 +3,7 @@
 # The scripts in this folder are thin wrappers; every decision lives here so it can be tested with mocks and
 # temporary directories. Every change to the machine (account, group, scheduled task, event-log probe, volume
 # probe, administrator check) goes through ONE small wrapper function so tests replace it. Nothing here edits
-# event-channel ACLs, firewall rules, execution policy or user-rights policy, terminates processes, or runs
+# event-channel ACLs, firewall rules or execution policy, terminates processes, or runs
 # server- or telemetry-provided content. Output is limited to fixed codes and safe counts.
 
 . (Join-Path $PSScriptRoot '..\src\SeaiaCollector\Private\Convert-Common.ps1')
@@ -28,7 +28,7 @@ $script:SeaiaExitCodes = @{
     not_administrator = 10; path_invalid = 11; volume_invalid = 12; account_failed = 13; acl_failed = 14
     copy_failed = 15; config_invalid = 16; channel_access_failed = 17; task_failed = 18; enroll_failed = 19
     runner_missing = 20; not_installed = 21; checkpoint_version_unsupported = 22; lock_timeout = 23
-    upgrade_rolled_back = 24; no_previous_version = 25; checkpoint_corrupt = 26; task_missing = 30
+    upgrade_rolled_back = 24; no_previous_version = 25; checkpoint_corrupt = 26; package_blocked = 27; task_missing = 30
     task_start_failed = 31; outside_install_root = 32; invalid_argument = 33; unexpected_failure = 99
 }
 $script:SeaiaPackageDirectories = @('src\SeaiaCollector\Private', 'src\SeaiaCollector\Public', 'src\SeaiaCollector', 'scripts')
@@ -284,7 +284,7 @@ function Get-SeaiaServiceAccountInfo {
 }
 
 # The account is created with NO group membership (not even Users), so it has no interactive-logon right by
-# default; the batch right for the scheduled task is granted by the task registration itself. See README.
+# default. SEAIA separately grants only the batch-logon right required by Task Scheduler. See README.
 function New-SeaiaServiceAccount {
     param([Parameter(Mandatory = $true)][string]$Name, [Parameter(Mandatory = $true)][System.Security.SecureString]$Secret)
     $computer = [ADSI]('WinNT://' + $env:COMPUTERNAME + ',computer')
@@ -323,6 +323,94 @@ function Remove-SeaiaEventLogReader {
     param([Parameter(Mandatory = $true)][string]$Name)
     $group = [ADSI]('WinNT://' + $env:COMPUTERNAME + '/' + (Get-SeaiaGroupName 'S-1-5-32-573') + ',group')
     $group.Remove('WinNT://' + $env:COMPUTERNAME + '/' + $Name + ',user')
+}
+
+# Exporting and applying user-rights assignments are isolated wrappers so tests never touch local policy.
+# The configure input contains only SeBatchLogonRight and always starts from the exported assignment, so
+# existing principals are preserved. The exact result is exported and verified after every change.
+function Invoke-SeaiaUserRightsExport {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $tool = [System.IO.Path]::Combine($env:SystemRoot, 'System32\secedit.exe')
+    & $tool /export /cfg $Path /areas USER_RIGHTS /quiet | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not [System.IO.File]::Exists($Path)) { throw 'account_failed' }
+}
+
+function Invoke-SeaiaUserRightsConfigure {
+    param([Parameter(Mandatory = $true)][string]$DatabasePath, [Parameter(Mandatory = $true)][string]$ConfigPath)
+    $tool = [System.IO.Path]::Combine($env:SystemRoot, 'System32\secedit.exe')
+    & $tool /configure /db $DatabasePath /cfg $ConfigPath /areas USER_RIGHTS /quiet | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'account_failed' }
+}
+
+function Get-SeaiaBatchLogonSids {
+    param([Parameter(Mandatory = $true)][string[]]$Lines)
+    foreach ($line in $Lines) {
+        $match = [regex]::Match($line, '^\s*SeBatchLogonRight\s*=\s*(.*)$')
+        if (-not $match.Success) { continue }
+        if ([string]::IsNullOrWhiteSpace($match.Groups[1].Value)) { return }
+        return @($match.Groups[1].Value.Split(',') | ForEach-Object { $_.Trim().TrimStart('*') } | Where-Object { $_ -ne '' })
+    }
+    return
+}
+
+function Test-SeaiaUserRightPrincipalMatchesSid {
+    param([Parameter(Mandatory = $true)][string]$Principal, [Parameter(Mandatory = $true)][string]$Sid)
+    if ($Principal -ceq $Sid) { return $true }
+    try {
+        $resolved = (New-Object System.Security.Principal.NTAccount($Principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+        return ($resolved -ceq $Sid)
+    }
+    catch { return $false }
+}
+
+function Set-SeaiaBatchLogonRight {
+    param([Parameter(Mandatory = $true)][string]$ServiceSid, [Parameter(Mandatory = $true)][bool]$Present)
+    if (-not [regex]::IsMatch($ServiceSid, '^S-1-(?:\d+-){1,14}\d+$')) { throw 'account_failed' }
+    $temporary = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'seaia-rights-' + [guid]::NewGuid().ToString('N'))
+    [void][System.IO.Directory]::CreateDirectory($temporary)
+    try {
+        $export = [System.IO.Path]::Combine($temporary, 'rights.inf')
+        Invoke-SeaiaUserRightsExport -Path $export
+        $current = @(Get-SeaiaBatchLogonSids -Lines ([System.IO.File]::ReadAllLines($export)))
+        $exists = @($current | Where-Object { Test-SeaiaUserRightPrincipalMatchesSid -Principal $_ -Sid $ServiceSid }).Count -gt 0
+        if ($exists -eq $Present) { return $false }
+        $updated = @($current | Where-Object { -not (Test-SeaiaUserRightPrincipalMatchesSid -Principal $_ -Sid $ServiceSid) })
+        if ($Present) { $updated += $ServiceSid }
+        $assignment = ($updated | ForEach-Object { if ([regex]::IsMatch($_, '^S-1-(?:\d+-){1,14}\d+$')) { '*' + $_ } else { $_ } }) -join ','
+        $config = [System.IO.Path]::Combine($temporary, 'apply.inf')
+        $text = "[Unicode]`r`nUnicode=yes`r`n[Version]`r`nsignature=`"`$CHICAGO`$`"`r`nRevision=1`r`n[Privilege Rights]`r`nSeBatchLogonRight = $assignment`r`n"
+        [System.IO.File]::WriteAllText($config, $text, [System.Text.Encoding]::Unicode)
+        Invoke-SeaiaUserRightsConfigure -DatabasePath ([System.IO.Path]::Combine($temporary, 'rights.sdb')) -ConfigPath $config
+        $verify = [System.IO.Path]::Combine($temporary, 'verify.inf')
+        Invoke-SeaiaUserRightsExport -Path $verify
+        $verified = @((Get-SeaiaBatchLogonSids -Lines ([System.IO.File]::ReadAllLines($verify))) |
+            Where-Object { Test-SeaiaUserRightPrincipalMatchesSid -Principal $_ -Sid $ServiceSid }).Count -gt 0
+        if ($verified -ne $Present) { throw 'account_failed' }
+        return $true
+    }
+    finally { if ([System.IO.Directory]::Exists($temporary)) { [System.IO.Directory]::Delete($temporary, $true) } }
+}
+
+function Grant-SeaiaBatchLogonRight {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    return Set-SeaiaBatchLogonRight -ServiceSid (Resolve-SeaiaSid $Name) -Present $true
+}
+
+function Remove-SeaiaBatchLogonRight {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    return Set-SeaiaBatchLogonRight -ServiceSid (Resolve-SeaiaSid $Name) -Present $false
+}
+
+function Test-SeaiaBatchLogonRight {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $temporary = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'seaia-rights-' + [guid]::NewGuid().ToString('N') + '.inf')
+    try {
+        Invoke-SeaiaUserRightsExport -Path $temporary
+        $sid = Resolve-SeaiaSid $Name
+        return (@((Get-SeaiaBatchLogonSids -Lines ([System.IO.File]::ReadAllLines($temporary))) |
+            Where-Object { Test-SeaiaUserRightPrincipalMatchesSid -Principal $_ -Sid $sid }).Count -gt 0)
+    }
+    finally { if ([System.IO.File]::Exists($temporary)) { [System.IO.File]::Delete($temporary) } }
 }
 
 # Read-only probe of a channel's access descriptor (wevtutil gl). Nothing is changed.
@@ -441,6 +529,16 @@ function Assert-SeaiaPackage {
     foreach ($required in @($script:SeaiaRunnerRelativePath, 'contract\event-contract-v1.json', 'config\collector.example.json')) {
         if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($PackageRoot, $required))) { throw 'runner_missing' }
     }
+    if (Test-SeaiaPackageBlocked -PackageRoot $PackageRoot) { throw 'package_blocked' }
+}
+
+function Test-SeaiaPackageBlocked {
+    param([Parameter(Mandatory = $true)][string]$PackageRoot)
+    foreach ($relative in (Get-SeaiaPackageFileList -PackageRoot $PackageRoot)) {
+        $path = [System.IO.Path]::Combine($PackageRoot, $relative)
+        if ($null -ne (Get-Item -LiteralPath $path -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue)) { return $true }
+    }
+    return $false
 }
 
 function Get-SeaiaFileHashText {
@@ -757,6 +855,7 @@ function Undo-SeaiaInstall {
     if ($Created.Token) { try { Remove-SeaiaOwnedPath -Layout $Layout -Path $Layout.TokenFile } catch { } }
     if ($Created.Config) { try { Remove-SeaiaOwnedPath -Layout $Layout -Path $Layout.ConfigFile } catch { } }
     if ($Created.Membership -and -not $Created.Account) { try { Remove-SeaiaEventLogReader -Name $script:SeaiaAccountName } catch { } }
+    if ($Created.BatchRight -and -not $Created.Account) { try { [void](Remove-SeaiaBatchLogonRight -Name $script:SeaiaAccountName) } catch { } }
     for ($i = $Created.Dirs.Count - 1; $i -ge 0; $i -= 1) {
         $directory = $Created.Dirs[$i]
         try {
@@ -767,7 +866,10 @@ function Undo-SeaiaInstall {
         }
         catch { }
     }
-    if ($Created.Account) { try { Remove-SeaiaServiceAccount -Name $script:SeaiaAccountName } catch { } }
+    if ($Created.Account) {
+        try { [void](Remove-SeaiaBatchLogonRight -Name $script:SeaiaAccountName) } catch { }
+        try { Remove-SeaiaServiceAccount -Name $script:SeaiaAccountName } catch { }
+    }
     try { Remove-SeaiaEmptyBase -Layout $Layout } catch { }
 }
 
@@ -786,7 +888,7 @@ function Invoke-SeaiaInstall {
     Assert-SeaiaAdministrator
     if ($null -eq $Layout) { $Layout = Get-SeaiaLayout }
     $account = $script:SeaiaAccountName
-    $created = @{ Account = $false; Membership = $false; Dirs = (New-Object System.Collections.Generic.List[string]); Config = $false; Task = $false; Token = $false }
+    $created = @{ Account = $false; Membership = $false; BatchRight = $false; Dirs = (New-Object System.Collections.Generic.List[string]); Config = $false; Task = $false; Token = $false }
 
     # Everything that can be refused is refused BEFORE anything is created.
     Assert-SeaiaLayoutVolumes -Layout $Layout
@@ -810,6 +912,7 @@ function Invoke-SeaiaInstall {
                 Add-SeaiaEventLogReader -Name $account
                 $created.Membership = $true
             }
+            $created.BatchRight = [bool](Grant-SeaiaBatchLogonRight -Name $account)
         }
 
         Invoke-SeaiaPhase 'acl_failed' {
@@ -1006,7 +1109,11 @@ function Invoke-SeaiaUninstall {
 
     foreach ($path in @($Layout.Program, $Layout.Previous, $Layout.Staging, $Layout.Failed)) { Remove-SeaiaOwnedPath -Layout $Layout -Path $path }
     if (-not $KeepData) { Remove-SeaiaOwnedPath -Layout $Layout -Path $Layout.DataRoot }
-    Invoke-SeaiaPhase 'account_failed' { Remove-SeaiaServiceAccount -Name $script:SeaiaAccountName }
+    Invoke-SeaiaPhase 'account_failed' {
+        $accountInfo = Get-SeaiaServiceAccountInfo -Name $script:SeaiaAccountName
+        if ($accountInfo.Exists -and $accountInfo.Managed) { [void](Remove-SeaiaBatchLogonRight -Name $script:SeaiaAccountName) }
+        Remove-SeaiaServiceAccount -Name $script:SeaiaAccountName
+    }
     Remove-SeaiaEmptyBase -Layout $Layout
     if ($KeepData) { Write-SeaiaLifecycleLine 'UNINSTALL ok data_kept' } else { Write-SeaiaLifecycleLine 'UNINSTALL ok' }
     return 0

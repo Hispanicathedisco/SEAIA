@@ -1,6 +1,6 @@
 # Install-SeaiaCollector.ps1 - installs the SEAIA collector (PM1 Task 25; design 8.8). Run elevated.
 # Exit codes: 0 ok; 10 not administrator; 11 path; 12 volume; 13 account; 14 ACL; 15 copy; 16 config;
-# 19 enrollment; 18 task; 20 package/runner missing; 99 unexpected. Nothing secret is ever printed.
+# 19 enrollment; 18 task; 20 package/runner missing; 27 downloaded package blocked; 99 unexpected.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ServerUrl,

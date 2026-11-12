@@ -88,6 +88,9 @@ BeforeEach {
     Mock Remove-SeaiaServiceAccount { $script:Fake.Accounts.Remove($Name); $script:Fake.Members.Remove($Name) }
     Mock Add-SeaiaEventLogReader { $script:Fake.Members[$Name] = $true }
     Mock Remove-SeaiaEventLogReader { $script:Fake.Members.Remove($Name) }
+    Mock Grant-SeaiaBatchLogonRight { return $true }
+    Mock Remove-SeaiaBatchLogonRight { return $true }
+    Mock Test-SeaiaPackageBlocked { return $false }
     Mock Get-SeaiaChannelAccess { 'readable' }
     Mock Set-SeaiaRestrictedAcl { $script:Fake.Calls.Add('acl:' + $ServiceRights + ':' + $Path) }
     Mock Set-SeaiaCollectorAcl { $script:Fake.Calls.Add('dataacl:' + $Path) }
@@ -143,6 +146,13 @@ Describe 'Administrator requirement' {
 }
 
 Describe 'Fixed layout and volume validation' {
+    It 'matches a named user-right principal to its SID without matching an unknown principal' {
+        $sid = (New-Object System.Security.Principal.NTAccount($env:USERNAME)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+        Test-SeaiaUserRightPrincipalMatchesSid -Principal $env:USERNAME -Sid $sid | Should -BeTrue
+        Test-SeaiaUserRightPrincipalMatchesSid -Principal 'SEAIA-principal-that-does-not-exist' -Sid $sid | Should -BeFalse
+        @(Get-SeaiaBatchLogonSids -Lines @('[Privilege Rights]', ('SeBatchLogonRight = ' + $env:USERNAME + ',*S-1-5-18'))).Count | Should -Be 2
+    }
+
     It 'handles the Windows NERR UserNotFound result as an absent managed account' {
         # Some WinNT ADSI providers throw 0x800708AD instead of returning false.
         # Keep this regression assertion close to the lifecycle source because the
@@ -194,6 +204,15 @@ Describe 'Fixed layout and volume validation' {
         [System.IO.Directory]::Exists($script:Layout.DataRoot) | Should -BeFalse
         $script:Fake.Accounts.Count | Should -Be 0
     }
+
+    It 'refuses a downloaded-file-marked package before creating anything' {
+        Mock Test-SeaiaPackageBlocked { return $true }
+        $run = Invoke-Captured { Invoke-SeaiaInstall -PackageRoot $script:Package -ServerUrl 'https://seaia.example.org:8443' -Layout $script:Layout }
+        $run.Code | Should -Be 27
+        $run.Text | Should -Match 'ERROR package_blocked'
+        $script:Fake.Accounts.Count | Should -Be 0
+        [System.IO.Directory]::Exists($script:Layout.DataRoot) | Should -BeFalse
+    }
 }
 
 Describe 'Install' {
@@ -206,6 +225,7 @@ Describe 'Install' {
         foreach ($d in (@($script:Layout.Program, $script:Layout.Config, $script:Layout.Data, $script:Layout.Logs) + @($script:Layout.DataDirs))) { [System.IO.Directory]::Exists($d) | Should -BeTrue -Because $d }
         $script:Fake.Accounts.ContainsKey($script:Account) | Should -BeTrue
         $script:Fake.Members[$script:Account] | Should -BeTrue
+        Should -Invoke Grant-SeaiaBatchLogonRight -Times 1 -Exactly -ParameterFilter { $Name -ceq $script:Account }
         [System.IO.File]::Exists($script:Layout.ConfigFile) | Should -BeTrue
         $config = Read-SeaiaCollectorConfig -Path $script:Layout.ConfigFile
         $config.collect_script_text | Should -BeFalse
@@ -240,6 +260,12 @@ Describe 'Install' {
         $d.Arguments | Should -Not -Match 'ExecutionPolicy'
         $d.Arguments | Should -BeLike '*-File "*Run-SeaiaCollector.ps1"'
         Test-SeaiaTaskSettings -Task $script:Fake.Task -Definition $d | Should -BeTrue
+    }
+
+    It 'grants the batch-logon right before task registration' {
+        $script:Run.Code | Should -Be 0
+        Should -Invoke Grant-SeaiaBatchLogonRight -Times 1 -Exactly
+        Should -Invoke Register-SeaiaCollectorTask -Times 1 -Exactly
     }
 
     It 'preserves the generated account secret while probing channel access' {
