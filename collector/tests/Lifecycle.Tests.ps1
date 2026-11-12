@@ -163,6 +163,12 @@ Describe 'Fixed layout and volume validation' {
         $source | Should -Match 'if \(\$null -eq \$native -or \$native\.HResult -ne -2147022675\) \{ throw \}'
     }
 
+    It 'accepts Task Scheduler local-account normalization only when both names resolve to the same SID' {
+        $qualified = $env:COMPUTERNAME + '\\' + $env:USERNAME
+        Test-SeaiaTaskPrincipalMatchesExpected -Actual $env:USERNAME -Expected $qualified | Should -BeTrue
+        Test-SeaiaTaskPrincipalMatchesExpected -Actual 'SEAIA-principal-that-does-not-exist' -Expected $qualified | Should -BeFalse
+    }
+
     It 'uses the fixed ProgramFiles and ProgramData layout' {
         $real = Get-SeaiaLayout
         $real.Program | Should -Be ([System.IO.Path]::Combine($env:ProgramFiles, 'SEAIA\Collector'))

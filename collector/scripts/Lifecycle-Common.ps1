@@ -644,12 +644,24 @@ function Get-SeaiaTaskInfo {
 function Invoke-SeaiaTaskStart { Start-ScheduledTask -TaskName $script:SeaiaTaskName -TaskPath $script:SeaiaTaskPath -ErrorAction Stop }
 function Invoke-SeaiaTaskStop { Stop-ScheduledTask -TaskName $script:SeaiaTaskName -TaskPath $script:SeaiaTaskPath -ErrorAction Stop }
 
+function Test-SeaiaTaskPrincipalMatchesExpected {
+    param([Parameter(Mandatory = $true)][string]$Actual, [Parameter(Mandatory = $true)][string]$Expected)
+    if ($Actual -ceq $Expected) { return $true }
+    try {
+        $actualSid = (New-Object System.Security.Principal.NTAccount($Actual)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+        $expectedSid = (New-Object System.Security.Principal.NTAccount($Expected)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+        return ($actualSid -ceq $expectedSid)
+    }
+    catch { return $false }
+}
+
 function Test-SeaiaTaskSettings {
     param([Parameter(Mandatory = $true)]$Task, [AllowNull()]$Definition = $null)
     if (-not $Task.Exists) { return $false }
     if ($Task.MultipleInstances -cne 'IgnoreNew' -or $Task.RestartCount -lt 1 -or -not $Task.StartWhenAvailable -or -not $Task.HasBootTrigger) { return $false }
     if ($Task.ExecutionTimeLimit -cne 'PT0S' -and -not [string]::IsNullOrEmpty($Task.ExecutionTimeLimit)) { return $false }
-    if ($null -ne $Definition -and ($Task.UserId -cne $Definition.UserId -or $Task.Execute -cne $Definition.Execute -or $Task.Arguments -cne $Definition.Arguments)) { return $false }
+    if ($null -ne $Definition -and (-not (Test-SeaiaTaskPrincipalMatchesExpected -Actual $Task.UserId -Expected $Definition.UserId) -or
+        $Task.Execute -cne $Definition.Execute -or $Task.Arguments -cne $Definition.Arguments)) { return $false }
     return $true
 }
 
