@@ -49,6 +49,20 @@ Describe 'Task 24B production collector pipeline' {
         @($page.RecordId) | Should -Be @(101, 102)
     }
 
+    It 'treats no newer matching Windows events as an empty page' {
+        Mock Get-WinEvent {
+            $exception = New-Object System.Exception('no matching events')
+            $record = [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand',
+                [System.Management.Automation.ErrorCategory]::ObjectNotFound,
+                $null)
+            throw $record
+        }
+
+        @(Get-SeaiaSourcePage 'Security' 102194 10 1048576).Count | Should -Be 0
+    }
+
     It 'builds a strict zero-event envelope with a local sequence' {
         $text = New-SeaiaBatchBody 7 'batch-0123456789abcdef0123456789abcdef' @() ([datetime]'2026-11-10T12:00:00Z')
         $body = ConvertFrom-Json $text

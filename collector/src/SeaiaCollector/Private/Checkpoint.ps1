@@ -61,9 +61,35 @@ function Write-SeaiaAtomicUtf8File {
     }
 }
 
+function Sort-SeaiaCheckpointChannels {
+    param([object[]]$Channels = @())
+    # Windows PowerShell 5.1 does not reliably resolve hashtable keys through
+    # Sort-Object -Property.  Sort explicitly so persisted hashes are identical
+    # for hashtables and ConvertFrom-Json PSCustomObjects on every supported host.
+    $ordered = New-Object System.Collections.Generic.List[object]
+    foreach ($entry in @($Channels)) {
+        $name = if ($entry -is [System.Collections.IDictionary]) {
+            [string]$entry['channel']
+        }
+        else { [string]$entry.channel }
+        $index = 0
+        while ($index -lt $ordered.Count) {
+            $other = $ordered[$index]
+            $otherName = if ($other -is [System.Collections.IDictionary]) {
+                [string]$other['channel']
+            }
+            else { [string]$other.channel }
+            if ([System.StringComparer]::Ordinal.Compare($name, $otherName) -lt 0) { break }
+            $index += 1
+        }
+        $ordered.Insert($index, $entry)
+    }
+    return $ordered.ToArray()
+}
+
 function New-SeaiaCheckpointDocument {
     param([long]$Sequence = 0, [object[]]$Channels = @())
-    $orderedChannels = @($Channels | Sort-Object -Property channel)
+    $orderedChannels = @(Sort-SeaiaCheckpointChannels -Channels $Channels)
     $content = @{ channels = $orderedChannels; seq = [long]$Sequence; v = 1 }
     return @{ channels = $orderedChannels; content_sha256 = (Get-SeaiaSha256Hex (ConvertTo-SeaiaStateJson $content)); seq = [long]$Sequence; v = 1 }
 }
@@ -99,7 +125,7 @@ function Read-SeaiaCheckpoint {
         $seen[[string]$entry.channel] = $true
         $normalized.Add(@{ channel = [string]$entry.channel; last_record_id = [long]$entry.last_record_id })
     }
-    $content = @{ channels = @($normalized.ToArray() | Sort-Object -Property channel); seq = [long]$document.seq; v = 1 }
+    $content = @{ channels = @(Sort-SeaiaCheckpointChannels -Channels $normalized.ToArray()); seq = [long]$document.seq; v = 1 }
     $expected = Get-SeaiaSha256Hex (ConvertTo-SeaiaStateJson $content)
     if ([string]$document.content_sha256 -cne $expected) { throw 'checkpoint_corrupt' }
     return New-SeaiaCheckpointDocument -Sequence ([long]$document.seq) -Channels $content.channels

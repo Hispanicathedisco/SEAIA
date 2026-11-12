@@ -64,6 +64,18 @@ Describe 'checkpoint integrity and monotonic local positions' {
         (Get-ChildItem -LiteralPath (Split-Path $script:Checkpoint) -Filter '*.bak-*').Count | Should -Be 0
     }
 
+    It 'reads a multi-channel checkpoint written in canonical ordinal order on Windows PowerShell 5.1' {
+        $text = '{"channels":[{"channel":"Microsoft-Windows-PowerShell/Operational","last_record_id":3411},{"channel":"Security","last_record_id":102194}],"content_sha256":"34622b0160698b3468143392cf1738e30391f3ef867d53127698b0ce55c0a1af","seq":2,"v":1}'
+        New-TestFile $script:Checkpoint $text
+
+        $state = Read-SeaiaCheckpoint -Path $script:Checkpoint
+
+        $state.seq | Should -Be 2
+        (Get-SeaiaCheckpointPosition -Path $script:Checkpoint -Channel 'Microsoft-Windows-PowerShell/Operational') | Should -Be 3411
+        (Get-SeaiaCheckpointPosition -Path $script:Checkpoint -Channel 'Security') | Should -Be 102194
+        @($state.channels | ForEach-Object { $_.channel }) | Should -Be @('Microsoft-Windows-PowerShell/Operational', 'Security')
+    }
+
     It 'never moves a channel backward and a second advance is a no-op' {
         [void](Update-SeaiaCheckpointFromVerifiedRanges -Path $script:Checkpoint -VerifiedRanges $script:Ranges -BatchSequence 7)
         $before = [System.IO.File]::ReadAllBytes($script:Checkpoint)

@@ -19,7 +19,17 @@ function Get-SeaiaSourcePage {
           [Parameter(Mandatory = $true)][long]$MaximumBytes)
     $clauses = @(Get-SeaiaEventIds $Channel | ForEach-Object { 'EventID=' + $_ }) -join ' or '
     $xpath = '*[System[((' + $clauses + ') and EventRecordID > ' + $AfterRecordId + ')]]'
-    $records = @(Get-WinEvent -LogName $Channel -FilterXPath $xpath -Oldest -MaxEvents $MaximumRecords -ErrorAction Stop)
+    try {
+        $records = @(Get-WinEvent -LogName $Channel -FilterXPath $xpath -Oldest -MaxEvents $MaximumRecords -ErrorAction Stop)
+    }
+    catch {
+        # Get-WinEvent reports an ordinary empty filtered result as an error.
+        # Once a channel is caught up, that is the normal steady state rather
+        # than a read failure.  Preserve every other error for the scheduler to
+        # classify as access_denied/read_error.
+        if ([string]$_.FullyQualifiedErrorId -like 'NoMatchingEventsFound,*') { return }
+        throw
+    }
     $page = New-Object System.Collections.Generic.List[object]
     $bytes = [long]0
     foreach ($record in $records) {
