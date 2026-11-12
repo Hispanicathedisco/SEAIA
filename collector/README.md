@@ -48,9 +48,10 @@ live detections:
    `Sysmon64.exe -accepteula -i .\collector\config\sysmon-seaia.xml` from an elevated PowerShell.
 4. Run `Test-SeaiaCollectorHealth.ps1` and confirm the Sysmon, PowerShell and Security sources are readable.
 
-The supplied `config\sysmon-seaia.xml` collects process creation, DNS and non-loopback network connections,
+The supplied `config\sysmon-seaia.xml` collects process creation, DNS and most non-loopback network connections,
 plus a bounded set of executable/script file creates and persistence-related registry changes. Loopback
-network events are excluded so a same-host SEAIA deployment does not ingest its own collector API traffic.
+network events are excluded so a same-host SEAIA deployment does not ingest its own collector API traffic;
+high-volume mDNS and LLMNR traffic is also excluded from connection events (DNS query events remain enabled).
 Review the policy against local retention, privacy and performance requirements before organization-wide use.
 The tested development baseline is Sysmon 15.14; production deployment should use an approved, signed version.
 

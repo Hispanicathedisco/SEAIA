@@ -20,25 +20,33 @@ def test_sysmon_policy_collects_the_sources_used_by_the_converter():
     filtering = ElementTree.parse(CONFIG).getroot().find("EventFiltering")
     assert filtering is not None
 
-    rules = {child.tag: child for child in filtering}
+    rules = {child.tag: child for child in filtering if child.tag != "RuleGroup"}
     assert set(rules) == {
-        "ProcessCreate", "NetworkConnect", "DnsQuery", "FileCreate", "RegistryEvent"
+        "ProcessCreate", "DnsQuery", "FileCreate", "RegistryEvent"
     }
     assert rules["ProcessCreate"].attrib == {"onmatch": "exclude"}
     assert rules["DnsQuery"].attrib == {"onmatch": "exclude"}
-    assert rules["NetworkConnect"].attrib == {"onmatch": "exclude"}
     assert rules["FileCreate"].attrib == {"onmatch": "include"}
     assert rules["RegistryEvent"].attrib == {"onmatch": "include"}
 
 
-def test_sysmon_policy_excludes_only_loopback_network_destinations():
-    network = ElementTree.parse(CONFIG).getroot().find("EventFiltering/NetworkConnect")
-    assert network is not None
+def test_sysmon_policy_excludes_loopback_and_discovery_protocol_noise():
+    group = ElementTree.parse(CONFIG).getroot().find("EventFiltering/RuleGroup")
+    assert group is not None
+    assert group.attrib == {
+        "name": "SEAIA network noise exclusions", "groupRelation": "or"
+    }
+    network = group.find("NetworkConnect")
+    assert network is not None and network.attrib == {"onmatch": "exclude"}
 
     exclusions = [(node.tag, node.attrib, node.text) for node in network]
     assert exclusions == [
         ("DestinationIp", {"condition": "is"}, "127.0.0.1"),
         ("DestinationIp", {"condition": "is"}, "::1"),
+        ("SourcePort", {"condition": "is"}, "5353"),
+        ("SourcePort", {"condition": "is"}, "5355"),
+        ("DestinationPort", {"condition": "is"}, "5353"),
+        ("DestinationPort", {"condition": "is"}, "5355"),
     ]
 
 

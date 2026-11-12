@@ -8,10 +8,17 @@
     <DnsQuery onmatch="exclude" />
 
     <!-- Collect network activity, excluding local collector/server traffic. -->
-    <NetworkConnect onmatch="exclude">
-      <DestinationIp condition="is">127.0.0.1</DestinationIp>
-      <DestinationIp condition="is">::1</DestinationIp>
-    </NetworkConnect>
+    <RuleGroup name="SEAIA network noise exclusions" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+        <DestinationIp condition="is">127.0.0.1</DestinationIp>
+        <DestinationIp condition="is">::1</DestinationIp>
+        <!-- mDNS and LLMNR otherwise dominate endpoint telemetry. -->
+        <SourcePort condition="is">5353</SourcePort>
+        <SourcePort condition="is">5355</SourcePort>
+        <DestinationPort condition="is">5353</DestinationPort>
+        <DestinationPort condition="is">5355</DestinationPort>
+      </NetworkConnect>
+    </RuleGroup>
 
     <!-- Limit file telemetry to executable and script-bearing extensions. -->
     <FileCreate onmatch="include">
