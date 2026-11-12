@@ -229,6 +229,24 @@ def test_replay_returns_the_stored_bytes_and_writes_nothing_new(world):
     assert third.ack_bytes == first.ack_bytes
 
 
+def test_durable_replay_recovers_the_stored_ack_after_the_time_window(world):
+    raw = body([raw_ev(1)])
+    first = ingest(world, raw)
+    much_later = NOW + timedelta(days=30)
+    replay = ingest(world, raw, received=much_later)
+    assert replay.replay is True
+    assert replay.ack_bytes == first.ack_bytes
+    assert scalar(world, "SELECT COUNT(*) FROM ingest_batches") == 1
+    assert scalar(world, "SELECT COUNT(*) FROM telemetry") == 1
+
+
+def test_stale_conflicting_replay_is_still_a_conflict(world):
+    ingest(world, body([raw_ev(1)]))
+    with pytest.raises(IngestError) as info:
+        ingest(world, body([raw_ev(1), raw_ev(2)]), received=NOW + timedelta(days=30))
+    assert info.value.code == "batch_conflict" and info.value.status == 409
+
+
 def test_replay_does_no_event_work(world, monkeypatch):
     raw = body([raw_ev(1)])
     ingest(world, raw)
@@ -343,7 +361,7 @@ ENVELOPE_FAILURES = [
     ("events_object", body([], events={"a": 1}), "invalid_envelope"),
     ("events_null", body([], events=None), "invalid_envelope"),
     ("too_many_events", body([raw_ev(i) for i in range(1, 502)]), "invalid_envelope"),
-    ("skew_past", body([], sent="2026-11-10T13:59:59Z"), "clock_skew"),
+    ("batch_too_old", body([], sent="2026-11-03T14:04:59Z"), "clock_skew"),
     ("skew_future", body([], sent="2026-11-10T14:10:01Z"), "clock_skew"),
 ]
 
@@ -390,12 +408,15 @@ def test_exactly_500_events_and_a_1000_event_limit(world):
 # ------------------------ skew versus stale versus future ------------------
 
 def test_batch_skew_boundary_is_inclusive(world):
-    assert ingest(world, body([], sent="2026-11-10T14:00:00Z")).event_count == 0            # exactly 300 s
+    assert ingest(world, body([], sent="2026-11-03T14:05:00Z")).event_count == 0       # exactly 168 h old
     with pytest.raises(IngestError) as info:
-        ingest(world, body([], batch_id="batch-0000000002", seq=2, sent="2026-11-10T13:59:59Z"))
+        ingest(world, body([], batch_id="batch-0000000002", seq=2, sent="2026-11-03T14:04:59Z"))
     assert info.value.code == "clock_skew" and info.value.status == 422
     assert ingest(world, body([], batch_id="batch-0000000003", seq=3, sent="2026-11-10T14:10:00Z")
                   ).event_count == 0
+    with pytest.raises(IngestError) as info:
+        ingest(world, body([], batch_id="batch-0000000004", seq=4, sent="2026-11-10T14:10:01Z"))
+    assert info.value.code == "clock_skew" and info.value.status == 422
 
 
 def test_stale_future_and_skew_are_separate_conditions(world):
@@ -413,10 +434,11 @@ def test_stale_future_and_skew_are_separate_conditions(world):
     kinds = {(r["kind"], r["channel"]): r["occurrences"] for r in world.execute(
         "SELECT kind, channel, occurrences FROM coverage_anomalies")}
     assert kinds == {("future_events", SYSMON): 1, ("stale_events", SYSMON): 2}
-    # a skewed batch is refused whole even though its events are fine
+    # a batch older than the durable retention window is refused whole
     before = snapshot(world)
     with pytest.raises(IngestError) as info:
-        ingest(world, body([raw_ev(9)], batch_id="batch-0000000002", seq=2, sent="2026-11-10T13:00:00Z"))
+        ingest(world, body([raw_ev(9)], batch_id="batch-0000000002", seq=2,
+                           sent="2026-11-03T14:04:59Z"))
     assert info.value.code == "clock_skew" and snapshot(world) == before
 
 

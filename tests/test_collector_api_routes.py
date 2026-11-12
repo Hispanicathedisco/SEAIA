@@ -518,6 +518,17 @@ def test_a_batch_is_stored_acknowledged_and_replayed_byte_identically(world):
     assert counts(world.conn)["telemetry"] == 1 and counts(world.conn)["ingest_batches"] == 1
 
 
+def test_an_identical_batch_replay_recovers_its_ack_after_retention(world):
+    _, token = enrolled(world)
+    first = post(world, "/batches", batch_body(), headers=bearer(token))
+    assert first.status_code == 200
+    world.clock.advance(30 * 24 * 60 * 60)
+    replay = post(world, "/batches", batch_body(), headers=bearer(token))
+    assert replay.status_code == 200
+    assert replay.json()["ack"] == first.json()["ack"]
+    assert counts(world.conn)["telemetry"] == 1 and counts(world.conn)["ingest_batches"] == 1
+
+
 def test_a_zero_event_batch_is_accepted(world):
     _, token = enrolled(world)
     response = post(world, "/batches", batch_body(record_ids=()), headers=bearer(token))

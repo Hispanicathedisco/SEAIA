@@ -96,7 +96,7 @@ class IngestError(Exception):
     MESSAGES = {
         "invalid_envelope": "the batch envelope is not valid",
         "body_too_large": "the batch body is too large",
-        "clock_skew": "the batch timestamp is outside the allowed clock skew",
+        "clock_skew": "the batch timestamp is outside the allowed time window",
         "batch_conflict": "this batch id was already used with different content",
         "collector_not_ingesting": "the collector is not allowed to submit batches",
         "busy": "the database is busy; retry the identical request",
@@ -205,8 +205,8 @@ class _Rejection:
 
 # ----------------------------- envelope (no database) ----------------------
 
-def parse_envelope(raw_body: Any, limits: IngestLimits, received_dt: datetime):
-    """Everything that can refuse a batch WITHOUT touching the database."""
+def parse_envelope(raw_body: Any, limits: IngestLimits):
+    """Parse and hash an envelope without touching the database."""
     if not isinstance(raw_body, (bytes, bytearray)):
         raise IngestError("invalid_envelope")
     raw = bytes(raw_body)
@@ -221,10 +221,23 @@ def parse_envelope(raw_body: Any, limits: IngestLimits, received_dt: datetime):
         envelope = schema.parse_batch_envelope(obj, max_events=limits.max_batch_events)
     except WireError:
         raise IngestError("invalid_envelope") from None
-    sent = normalize_timestamp(envelope.sent_ts).dt
-    if abs((received_dt - sent).total_seconds()) > limits.max_skew_seconds:
-        raise IngestError("clock_skew")
     return envelope, hashlib.sha256(raw).hexdigest()
+
+
+def _enforce_batch_time(envelope, limits: IngestLimits, received_dt: datetime) -> None:
+    """Bound future clock skew and the age of a newly observed durable batch.
+
+    A collector creates immutable batch bytes before attempting delivery.  A past
+    ``sent_ts`` must therefore remain valid for the same retention window as its
+    events, or an ordinary outage would make the durable queue undrainable.  Future
+    timestamps still use the narrow clock-skew tolerance.  Existing batch IDs are
+    checked before this function so an identical replay can always recover its
+    already-stored acknowledgment.
+    """
+    age_seconds = (received_dt - normalize_timestamp(envelope.sent_ts).dt).total_seconds()
+    if age_seconds < -limits.max_skew_seconds \
+            or age_seconds > limits.max_event_age_hours * 3_600:
+        raise IngestError("clock_skew")
 
 
 # ------------------------------------ API -----------------------------------
@@ -239,7 +252,7 @@ def ingest_batch(conn: sqlite3.Connection, collector: AuthenticatedCollector, ra
     if not isinstance(collector, AuthenticatedCollector):
         raise IngestError("server_error")
     received_time = _received(received)
-    envelope, payload_sha256 = parse_envelope(raw_body, limits, received_time.dt)
+    envelope, payload_sha256 = parse_envelope(raw_body, limits)
     if conn.in_transaction:                         # the service owns the transaction
         raise IngestError("server_error")
     try:
@@ -291,6 +304,8 @@ def _ingest_in_transaction(conn, collector_id, envelope, payload_sha256, receive
                                 existing[4], existing[5], existing[6], existing[7], existing[8])
         conn.execute(_AUDIT_SQL, (received_ts, collector_id, AUDIT_BATCH_CONFLICT_DETAIL))
         return IngestError("batch_conflict")
+
+    _enforce_batch_time(envelope, limits, received_time.dt)
 
     event_count = len(envelope.events)
     judged: Dict[int, schema.AckResult] = {}
