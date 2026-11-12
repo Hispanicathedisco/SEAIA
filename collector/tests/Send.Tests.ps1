@@ -102,6 +102,7 @@ Describe 'Task 23 sender, TLS, enrollment and config' {
         }
         It 'accepts the heartbeat allowlist and ignores extra control fields' {
             (Read-SeaiaHeartbeatResponse '{"ok":true,"server_time":"2026-11-10T12:00:00Z","api_version":1}').ok | Should -BeTrue
+            (Read-SeaiaHeartbeatResponse '{"ok":true,"server_time":"2026-11-10T12:00:00+00:00","api_version":1}').ok | Should -BeTrue
             $parsed = Read-SeaiaHeartbeatResponse '{"ok":true,"server_time":"2026-11-10T12:00:00Z","api_version":1,"cursor":99,"instruction":"run"}'
             $parsed.PSObject.Properties.Name | Should -Not -Contain 'cursor'
             $parsed.PSObject.Properties.Name | Should -Not -Contain 'instruction'
