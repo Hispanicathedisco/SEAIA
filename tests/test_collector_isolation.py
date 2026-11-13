@@ -24,6 +24,7 @@ SOURCE = MAIN.read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
 PREFIX = "/api/collector/v1"
 ANALYST_ROUTES = {("get", "/healthz"), ("get", "/"), ("get", "/upload"), ("post", "/upload"),
+                  ("get", "/collectors"),
                   ("get", "/incident/{incident_id}"), ("post", "/incident/{incident_id}/investigate")}
 COLLECTOR_POSTS = ("/enroll", "/batches", "/heartbeat", "/rotate")
 SENTINEL = "SENTINEL-ISOLATION-71ab"
@@ -69,7 +70,7 @@ def test_exactly_one_router_is_included_and_it_is_the_collector_router():
         "api_route", "add_api_route", "add_route", "websocket", "put", "delete", "patch", "head", "options")]
 
 
-def test_the_analyst_route_set_is_exactly_unchanged_and_still_requires_auth():
+def test_the_analyst_route_set_has_only_the_approved_health_addition_and_requires_auth():
     routes = {}
     for node in TREE.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -131,11 +132,12 @@ def test_startup_reconcile_is_bounded_configured_and_never_blocks_startup():
     assert 1 <= detection_ledger.RECONCILE_MAX_LIMIT <= 100
 
 
-def test_main_imports_only_the_collector_api_and_the_detection_ledger_from_the_telemetry_package():
+def test_main_imports_only_the_approved_telemetry_services():
     telemetry = [n for n in TREE.body if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("telemetry")
                  or (isinstance(n, ast.ImportFrom) and n.module == "telemetry")]
     names = sorted((n.module, a.name) for n in telemetry for a in n.names)
-    assert names == [("telemetry", "api"), ("telemetry", "detection_ledger")]
+    assert names == [("telemetry", "api"), ("telemetry", "detection_ledger"),
+                     ("telemetry.health_page", "load_collectors_health")]
 
 
 def test_main_does_not_duplicate_collector_logic():

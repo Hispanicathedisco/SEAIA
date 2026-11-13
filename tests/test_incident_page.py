@@ -398,6 +398,7 @@ def test_template_context_variables_are_exactly_the_narrow_set():
     for name, expected in (("incident.html", {"page"}),
                            ("index.html", {"incidents"}),
                            ("base.html", {"user"}),
+                           ("collectors.html", {"collectors"}),
                            ("upload.html", set())):
         source, _, _ = env.loader.get_source(env, name)
         assert meta.find_undeclared_variables(env.parse(source)) == expected, name
@@ -708,7 +709,7 @@ def test_index_page_escapes_and_uses_fixed_classes():
 
 def test_jinja_autoescape_is_on_for_every_template_and_actually_escapes():
     env = jinja_env()
-    for name in ("base.html", "incident.html", "index.html", "upload.html"):
+    for name in ("base.html", "incident.html", "index.html", "upload.html", "collectors.html"):
         assert env.autoescape(name) is True
     assert env.from_string("{{ x }}").render(x="<b>") == "&lt;b&gt;"
 

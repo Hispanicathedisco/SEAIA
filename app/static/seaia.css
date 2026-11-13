@@ -329,6 +329,17 @@ textarea:focus-visible { border-color: var(--primary); }
 }
 .notice-warning { background: #fff8e6; border-color: #d9a21b; border-left: 6px solid #8a5a00; color: #3d2a00; }
 
+/* ---------- collector health ---------- */
+.collector-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
+.collector-card { margin: 0; }
+.collector-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.source-list { list-style: none; margin: .5rem 0 0; padding: 0; }
+.source-list li { display: flex; justify-content: space-between; gap: 1rem; padding: .35rem 0; border-top: 1px solid var(--line); }
+.health-ok { background: #dff3e3; color: #14532d; border-color: #a9d9b4; }
+.health-warning, .health-pending { background: #fff0cc; color: #6b4200; border-color: #ecce85; }
+.health-offline { background: #fde4e1; color: #8c1a12; border-color: #f2b8b2; }
+.health-unknown { background: #e6e9ef; color: #2f3847; border-color: #c4cad6; }
+
 /* ---------- narrow screens ---------- */
 
 @media (max-width: 860px) {

@@ -46,9 +46,10 @@ Then open the printed address, log in with the credentials from your `.env`, pas
 
 `sample_telemetry.json` is synthetic demonstration data, not captured Sysmon
 or Event Log output. It intentionally produces three incidents (one R1 and two
-R2) so the UI and deterministic rules can be demonstrated. SEAIA currently
-accepts already-normalized JSON through the web form; it does not collect live
-Windows telemetry.
+R2) so the UI and deterministic rules can be demonstrated. SEAIA also includes
+an enrolled Windows collector that reads Sysmon, PowerShell Operational, and
+Security logs, durably queues normalized batches, and sends them to the
+collector API. See `collector/README.md` for the authorized-lab procedure.
 
 The self-signed certificate above is for an authorized lab demonstration. A
 production deployment must use an institution-approved certificate or an
@@ -250,8 +251,8 @@ provider state between vendors.
 - SEAIA is an investigation aid, not antivirus or EDR. It performs no
   quarantine, blocking, process termination, command execution, or autonomous
   remediation.
-- Input is manually pasted normalized JSON. There is no Sysmon/Event Log
-  collector, continuous ingestion service, packet capture, or PCAP analysis.
+- Input may be manually uploaded or received from the enrolled Windows Event
+  Log collector. SEAIA does not perform packet capture or PCAP analysis.
 - Detection is limited to two narrow deterministic rules. R1 recognizes an
   encoded-command flag on PowerShell; R2 correlates a fixed suspicious-process
   list with a destination IP on the same host and PID. These rules can miss
@@ -274,6 +275,22 @@ provider state between vendors.
 - No live provider test or controlled Kali-to-Windows red-team evaluation has
   been completed yet. Those results must be recorded separately from offline
   unit-test evidence.
+
+### PM1 live-investigation boundary
+
+Live LLM investigations are approved only for the isolated single-host Windows
+lab. Enrolling additional sensitive hosts does not make investigation across
+them safe. Multi-host live investigation remains operationally disabled until
+the Milestone 2 investigation-scope gateway binds every tool call to the
+current incident's allowed host, PID/process identity, and time window. PM1 did
+not change the existing investigation tools.
+
+Ordinary accepted telemetry fields are never silently truncated. Oversized
+ordinary values are rejected locally with hash-only accounting; `script_text`
+is the sole intentional truncation and is collected only when explicitly
+enabled. The initial collector limits are 1 MiB and 500 events per batch, with
+30 accepted batches per minute per collector. Runtime queue, state, token, and
+log data belong under the protected collector data directory and never in Git.
 
 ---
 

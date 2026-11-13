@@ -36,6 +36,7 @@ from .investigation_service import ServiceResult, run_investigation
 from .models import TelemetryEvent
 from .telemetry import api as collector_api
 from .telemetry import detection_ledger
+from .telemetry.health_page import load_collectors_health
 
 # Fixed response text. No exception type, message, or traceback ever enters a
 # response; unexpected errors are logged server-side only.
@@ -166,6 +167,13 @@ def index(request: Request, user: str = Depends(require_auth)):
 def upload_form(request: Request, user: str = Depends(require_auth)):
     return templates.TemplateResponse(
         request, "upload.html", {"user": user}
+    )
+
+
+@app.get("/collectors", response_class=HTMLResponse)
+def collectors_page(request: Request, user: str = Depends(require_auth)):
+    return templates.TemplateResponse(
+        request, "collectors.html", {"collectors": load_collectors_health(), "user": user}
     )
 
 

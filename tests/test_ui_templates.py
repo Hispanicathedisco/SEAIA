@@ -21,7 +21,7 @@ APP = Path(__file__).resolve().parents[1] / "app"
 TEMPLATES = APP / "templates"
 CSS = APP / "static" / "seaia.css"
 MAIN = APP / "main.py"
-TEMPLATE_NAMES = ("base.html", "index.html", "upload.html", "incident.html")
+TEMPLATE_NAMES = ("base.html", "index.html", "upload.html", "incident.html", "collectors.html")
 
 
 def env():
@@ -101,11 +101,12 @@ def test_base_has_viewport_skip_link_landmarks_and_branding():
 
 
 @pytest.mark.parametrize("template,current", [
-    ("index.html", "Incidents"), ("upload.html", "Upload Telemetry")])
+    ("index.html", "Incidents"), ("collectors.html", "Collectors"),
+    ("upload.html", "Upload Telemetry")])
 def test_active_navigation_uses_aria_current(template, current):
-    html = render(template, user="u", incidents=[])
+    html = render(template, user="u", incidents=[], collectors=[])
     links = re.findall(r'<a class="nav-link" href="([^"]*)"([^>]*)>([^<]*)</a>', html)
-    assert [t for _, _, t in links] == ["Incidents", "Upload Telemetry"]
+    assert [t for _, _, t in links] == ["Incidents", "Collectors", "Upload Telemetry"]
     flagged = [t for _, attrs, t in links if 'aria-current="page"' in attrs]
     assert flagged == [current]
 
@@ -221,6 +222,7 @@ def test_static_mount_and_route_authentication_are_wired():
                         and deco.func.attr in ("get", "post")):
                     routes[(deco.func.attr, deco.args[0].value)] = ast.get_source_segment(source, node)
     assert set(routes) == {("get", "/healthz"), ("get", "/"), ("get", "/upload"),
+                           ("get", "/collectors"),
                            ("post", "/upload"), ("get", "/incident/{incident_id}"),
                            ("post", "/incident/{incident_id}/investigate")}
     for key, body in routes.items():
@@ -239,4 +241,4 @@ def test_route_inventory_is_the_analyst_routes_plus_exactly_one_included_collect
     assert len(includes) == 1 and ast.unparse(includes[0].args[0]) == "collector_router"
     decorated = [d for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                  for d in n.decorator_list]
-    assert len(decorated) == 6                                     # no new decorated analyst or collector routes
+    assert len(decorated) == 7                                     # collector health is the sole new analyst route

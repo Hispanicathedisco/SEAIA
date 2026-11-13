@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block nav_collectors %} aria-current="page"{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Collectors</h1>
+  <p class="page-lead">Read-only health information reported by enrolled Windows collectors.</p>
+</header>
+{% if collectors %}
+<section class="collector-grid" aria-label="Collector health">
+{% for c in collectors %}
+  <article class="card collector-card">
+    <div class="collector-heading">
+      <h2>{{ c.display_name }}</h2>
+      <span class="badge {{ c.health_class }}">{{ c.health }}</span>
+    </div>
+    <dl class="meta-grid">
+      <div class="meta-item"><dt class="meta-label">Host</dt><dd class="meta-value">{{ c.host_label }}</dd></div>
+      <div class="meta-item"><dt class="meta-label">Status</dt><dd class="meta-value"><span class="badge {{ c.status_class }}">{{ c.status }}</span></dd></div>
+      <div class="meta-item"><dt class="meta-label">Version</dt><dd class="meta-value">{{ c.collector_version }}</dd></div>
+      <div class="meta-item"><dt class="meta-label">Queue</dt><dd class="meta-value">{{ c.queue_state }}</dd></div>
+      <div class="meta-item"><dt class="meta-label">Last heartbeat</dt><dd class="meta-value">{{ c.last_heartbeat }}</dd></div>
+      <div class="meta-item"><dt class="meta-label">Last seen</dt><dd class="meta-value">{{ c.last_seen }}</dd></div>
+    </dl>
+    {% if c.sources %}
+    <h3>Sources</h3>
+    <ul class="source-list">
+      {% for s in c.sources %}<li><span>{{ s.source }}</span><span>{{ s.state }}</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+  </article>
+{% endfor %}
+</section>
+{% else %}
+<section class="card empty-state"><h2>No collectors enrolled</h2><p>Create and enroll a collector to see its health here.</p></section>
+{% endif %}
+{% endblock %}
