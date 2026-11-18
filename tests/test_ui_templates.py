@@ -20,6 +20,7 @@ from tests.test_incident_page import (ALLOWED_CLASS_TOKENS, class_tokens,
 APP = Path(__file__).resolve().parents[1] / "app"
 TEMPLATES = APP / "templates"
 CSS = APP / "static" / "seaia.css"
+INVESTIGATION_JS = APP / "static" / "investigation.js"
 MAIN = APP / "main.py"
 TEMPLATE_NAMES = ("base.html", "index.html", "upload.html", "incident.html", "collectors.html")
 
@@ -39,20 +40,27 @@ def read(name):
 
 # ----------------------------- assets stay local ---------------------------
 
-def test_stylesheet_exists_and_is_linked_locally_once():
+def test_local_assets_exist_and_are_linked_only_where_needed():
     assert CSS.is_file()
+    assert INVESTIGATION_JS.is_file()
     html = render("upload.html", user="u")
     assert html.count('<link rel="stylesheet" href="/static/seaia.css">') == 1
     assert len(re.findall(r"<link\b", html)) == 1
+    assert "investigation.js" not in html
+    incident = render_incident(page_for("open"))
+    assert incident.count('<script src="/static/investigation.js" defer></script>') == 1
 
 
 @pytest.mark.parametrize("name", TEMPLATE_NAMES)
 def test_templates_have_no_external_or_inline_assets(name):
     text = read(name)
     assert not re.search(r"https?://|(?<![:\w])//[A-Za-z]", text)
-    for forbidden in ("<style", "<script", "<img", "<iframe", "<object", "<embed",
+    for forbidden in ("<style", "<img", "<iframe", "<object", "<embed",
                       "@import", "srcset", "<svg"):
         assert forbidden not in text.lower(), forbidden
+    scripts = re.findall(r'<script\s+src="([^"]+)"\s+defer></script>', text)
+    assert scripts == (["/static/investigation.js"] if name == "incident.html" else [])
+    assert not re.search(r"<script(?!\s+src=)", text, re.IGNORECASE)
     assert not re.search(r"\sstyle\s*=", text)
     assert not re.search(r"\bon[a-z]+\s*=", text)
 
@@ -175,11 +183,25 @@ def test_incident_page_structure_and_primary_action():
     html = render_incident(page_for("open"))
     assert '<a class="back-link" href="/">' in html and "Back to incidents" in html
     assert 'class="meta-grid"' in html
-    assert re.search(r'<form method="post" action="/incident/1/investigate">\s*'
-                     r'<button type="submit" class="button button-primary">'
+    assert re.search(r'<form method="post" action="/incident/1/investigate" data-investigation-form>\s*'
+                     r'<button type="submit" class="button button-primary" data-investigation-submit>'
                      r'Run agent investigation</button>', html)
     assert "approved read-only tools" in html
     assert html.count("<form") == 1
+
+
+def test_investigation_progress_dialog_is_accessible_and_script_is_safe():
+    html = render_incident(page_for("open"))
+    assert 'data-investigation-overlay hidden' in html
+    assert 'role="dialog" aria-modal="true"' in html
+    assert 'aria-labelledby="investigation-running-title"' in html
+    assert "Agent investigation in progress" in html
+    source = INVESTIGATION_JS.read_text(encoding="utf-8")
+    assert 'form.addEventListener("submit"' in source
+    assert "overlay.hidden = false" in source
+    assert "submit.disabled = true" in source
+    for forbidden in ("innerHTML", "outerHTML", "eval(", "document.write", "fetch("):
+        assert forbidden not in source
 
 
 def test_current_failed_and_historical_panels_are_distinct():

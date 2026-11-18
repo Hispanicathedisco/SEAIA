@@ -51,6 +51,7 @@ ALLOWED_CLASS_TOKENS = {
     "report-summary", "report-meta", "report-list", "uncertainty", "panel-tag",
     "empty-state", "field-label", "field-help", "code-sample", "form-actions", "notice",
     "notice-warning",
+    "investigation-overlay", "investigation-dialog", "investigation-spinner",
 }
 
 
@@ -667,7 +668,7 @@ def test_hostile_text_in_every_displayed_area_is_escaped(world, make_event, seed
     for name in AREAS:
         assert escaped(marker(name)) in html, f"{name} not rendered as escaped text"
         assert marker(name) not in html, f"{name} reached the page unescaped"
-    for dangerous in ("<script", "<img", "<b>"):
+    for dangerous in ("<script>alert", "<img", "<b>"):
         assert dangerous not in html
     assert HOSTILE not in html and "&lt;script&gt;" not in html          # model label was dropped
     assert page.previous_report.model_label is None
@@ -720,7 +721,14 @@ def test_templates_contain_no_unsafe_constructs():
         assert not re.search(r"\|\s*safe\b", text), path.name
         assert "Markup" not in text and "markupsafe" not in text, path.name
         assert "innerHTML" not in text and "outerHTML" not in text, path.name
-        assert "<script" not in text.lower() and "javascript:" not in text.lower(), path.name
+        scripts = re.findall(r'<script\s+src="([^"]+)"\s+defer></script>', text,
+                             re.IGNORECASE)
+        assert scripts == (["/static/investigation.js"] if path.name == "incident.html" else []), path.name
+        without_allowed_script = re.sub(
+            r'<script\s+src="/static/investigation\.js"\s+defer></script>', "", text,
+            flags=re.IGNORECASE)
+        assert "<script" not in without_allowed_script.lower(), path.name
+        assert "javascript:" not in text.lower(), path.name
         assert not re.search(r"\bon[a-z]+\s*=", text), path.name          # no inline handlers
         assert not re.search(r"\{%-?\s*(end)?autoescape\b", text), path.name
         assert not re.search(r'class="[^"]*\{\{[^"]*(severity|status|title|host|rule)\b'
