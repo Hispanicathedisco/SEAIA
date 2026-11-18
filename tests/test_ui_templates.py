@@ -195,7 +195,9 @@ def test_investigation_progress_dialog_is_accessible_and_script_is_safe():
     assert 'data-investigation-overlay hidden' in html
     assert 'role="dialog" aria-modal="true"' in html
     assert 'aria-labelledby="investigation-running-title"' in html
-    assert "Agent investigation in progress" in html
+    assert "Agent is running" in html
+    assert 'class="investigation-dots"' in html
+    assert 'class="investigation-progress"' in html
     source = INVESTIGATION_JS.read_text(encoding="utf-8")
     assert 'form.addEventListener("submit"' in source
     assert "overlay.hidden = false" in source

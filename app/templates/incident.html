@@ -83,8 +83,9 @@
            aria-labelledby="investigation-running-title"
            aria-describedby="investigation-running-description">
     <span class="investigation-spinner" aria-hidden="true"></span>
-    <h2 id="investigation-running-title" tabindex="-1">Agent investigation in progress</h2>
-    <p id="investigation-running-description">The AI agent is reviewing the stored telemetry and gathering evidence. This may take a moment.</p>
+    <h2 id="investigation-running-title" tabindex="-1">Agent is running<span class="investigation-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></h2>
+    <p id="investigation-running-description">Gathering evidence from stored telemetry using read-only tools. No changes are made to the endpoint.</p>
+    <div class="investigation-progress" aria-hidden="true"><span></span></div>
     <p class="hint">Keep this page open. The report will appear automatically when the investigation finishes.</p>
   </section>
 </div>

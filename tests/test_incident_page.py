@@ -52,6 +52,7 @@ ALLOWED_CLASS_TOKENS = {
     "empty-state", "field-label", "field-help", "code-sample", "form-actions", "notice",
     "notice-warning",
     "investigation-overlay", "investigation-dialog", "investigation-spinner",
+    "investigation-dots", "investigation-progress",
 }
 
 

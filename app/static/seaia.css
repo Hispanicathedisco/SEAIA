@@ -222,7 +222,9 @@ body.investigation-running { overflow: hidden; }
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: rgba(11, 22, 38, .72);
+  background: rgba(17, 24, 39, .35);
+  backdrop-filter: blur(5px);
+  animation: investigation-fade .35s ease-out both;
 }
 .investigation-overlay[hidden] { display: none; }
 
@@ -232,23 +234,57 @@ body.investigation-running { overflow: hidden; }
   border: 1px solid var(--line);
   border-radius: calc(var(--radius) + 4px);
   background: var(--card);
-  box-shadow: 0 1rem 3rem rgba(11, 22, 38, .3);
+  box-shadow: 0 1.5rem 3.75rem rgba(0, 0, 0, .35);
   text-align: center;
+  animation: investigation-pop .5s cubic-bezier(.2, 1.4, .4, 1) .15s both;
 }
 .investigation-dialog h2:focus { outline: none; }
 
 .investigation-spinner {
   display: inline-block;
-  width: 2.75rem;
-  height: 2.75rem;
-  margin: 0 0 1rem;
-  border: 4px solid #cbd5e1;
+  width: 3.5rem;
+  height: 3.5rem;
+  margin: 0 0 1.125rem;
+  border: 5px solid #dbe3fb;
   border-top-color: var(--primary);
   border-radius: 50%;
-  animation: investigation-spin .8s linear infinite;
+  animation: investigation-spin .9s linear infinite;
 }
 
+.investigation-dots span { animation: investigation-blink 1.2s infinite both; }
+.investigation-dots span:nth-child(2) { animation-delay: .2s; }
+.investigation-dots span:nth-child(3) { animation-delay: .4s; }
+
+.investigation-progress {
+  height: 6px;
+  margin: 1.25rem 0 1rem;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #e5e9f7;
+}
+.investigation-progress span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+  animation: investigation-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes investigation-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes investigation-pop {
+  from { opacity: 0; transform: scale(.8) translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes investigation-spin { to { transform: rotate(360deg); } }
+@keyframes investigation-blink {
+  0%, 80%, 100% { opacity: .2; }
+  40% { opacity: 1; }
+}
+@keyframes investigation-slide {
+  from { margin-left: -40%; }
+  to { margin-left: 100%; }
+}
 
 /* ---------- tables ---------- */
 
@@ -405,7 +441,11 @@ textarea:focus-visible { border-color: var(--primary); }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; transition: none !important; }
-  .investigation-spinner { animation: none; border-top-color: #cbd5e1; }
+  .investigation-overlay, .investigation-dialog, .investigation-spinner,
+  .investigation-dots span, .investigation-progress span {
+    animation-duration: .01s;
+    animation-iteration-count: 1;
+  }
 }
 
 @media (forced-colors: active) {
