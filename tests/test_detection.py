@@ -1,4 +1,4 @@
-"""Baseline tests for the two deterministic detection rules.
+"""Tests for the deterministic detection rules.
 
 These tests pin the CURRENT behavior of app.detection.detect (Task 1). They
 do not change production behavior; where the current rules behave in a
@@ -26,6 +26,12 @@ def _ev(id: int, **overrides: Any) -> Dict[str, Any]:
         "command_line": "",
         "dest_ip": None,
         "dest_port": None,
+        "channel": "Security",
+        "event_type": "process",
+        "auth_result": None,
+        "src_ip": None,
+        "username": None,
+        "ts_epoch_us": 1_800_000_000_000_000 + id,
     }
     base.update(overrides)
     return base
@@ -186,3 +192,68 @@ def test_both_rules_can_fire_on_sample_like_data():
     rules = _rules(detect(events))
     assert "R1_encoded_powershell" in rules
     assert "R2_suspicious_process_outbound" in rules
+
+
+# ------------------------ R3: repeated failed logons -------------------------
+
+def _failed_logon(id: int, *, seconds: int = 0, source: str = "192.0.2.50",
+                  username: str = "MALWARE\\student") -> Dict[str, Any]:
+    return _ev(
+        id,
+        event_id=4625,
+        event_type="authentication",
+        auth_result="failure",
+        src_ip=source,
+        username=username,
+        ts_epoch_us=1_800_000_000_000_000 + seconds * 1_000_000,
+    )
+
+
+def test_r3_fires_on_five_matching_failures_within_five_minutes():
+    incidents = [item for item in detect([
+        _failed_logon(i, seconds=(i - 1) * 30) for i in range(1, 6)
+    ]) if item["rule"] == "R3_repeated_logon_failures"]
+    assert incidents == [{
+        "rule": "R3_repeated_logon_failures",
+        "host": "WIN11-LAB",
+        "pid": None,
+        "title": "Repeated logon failures on WIN11-LAB from 192.0.2.50",
+        "severity": "high",
+        "event_ids": [1, 2, 3, 4, 5],
+    }]
+
+
+def test_r3_does_not_fire_below_threshold_or_outside_window():
+    assert "R3_repeated_logon_failures" not in _rules(detect([
+        _failed_logon(i, seconds=i * 20) for i in range(1, 5)
+    ]))
+    assert "R3_repeated_logon_failures" not in _rules(detect([
+        _failed_logon(i, seconds=(i - 1) * 76) for i in range(1, 6)
+    ]))
+
+
+def test_r3_never_combines_different_sources_or_users():
+    events = [
+        _failed_logon(1, source="192.0.2.10"),
+        _failed_logon(2, source="192.0.2.10"),
+        _failed_logon(3, source="192.0.2.10"),
+        _failed_logon(4, source="192.0.2.20"),
+        _failed_logon(5, source="192.0.2.20"),
+        _failed_logon(6, username="MALWARE\\other"),
+    ]
+    assert "R3_repeated_logon_failures" not in _rules(detect(events))
+
+
+def test_r3_requires_collector_security_failure_fields_and_trusted_time():
+    base = [_failed_logon(i) for i in range(1, 6)]
+    for field, value in (
+        ("channel", "Other"),
+        ("event_id", 4624),
+        ("event_type", "process"),
+        ("auth_result", "success"),
+        ("src_ip", None),
+        ("username", None),
+        ("ts_epoch_us", None),
+    ):
+        altered = [dict(item, **{field: value}) for item in base]
+        assert "R3_repeated_logon_failures" not in _rules(detect(altered)), field

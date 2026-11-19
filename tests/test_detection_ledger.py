@@ -49,6 +49,24 @@ def net(rid, pid, image=True, dest="203.0.113.7", **extra):
     return event
 
 
+def failed_logon(rid, seconds=0, source="192.0.2.50", username="MALWARE\\student"):
+    return raw_ev(
+        rid,
+        ts=(datetime(2026, 11, 10, 14, 0, 0, tzinfo=timezone.utc)
+            + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z"),
+        channel="Security",
+        source_event_id=4625,
+        event_type="authentication",
+        image_path=None,
+        pid=None,
+        command_line=None,
+        auth_result="failure",
+        src_ip=source,
+        user=username,
+        logon_type=3,
+    )
+
+
 @pytest.fixture
 def conn(temp_db):
     connection = sqlite3.connect(str(settings.db_path), isolation_level=None, timeout=5)
@@ -161,11 +179,15 @@ def test_tx_variant_does_not_mistake_other_integrity_errors_for_duplicates(world
                                             args["severity"], [1])
 
 
-def test_tx_variant_has_the_same_null_pid_semantics_as_the_original(world, temp_db):
-    # UNIQUE(rule, host, pid) does not constrain NULL pids; both variants behave alike.
-    assert temp_db.create_incident_if_new("R", "H", None, "t", "high", []) is not None
-    assert temp_db.create_incident_if_new("R", "H", None, "t", "high", []) is not None
-    assert db_module.create_incident_if_new_tx(world, "R", "H", None, "t", "high", []) is not None
+def test_both_variants_deduplicate_host_level_rules_with_null_pid(world, temp_db):
+    first = temp_db.create_incident_if_new("R", "H", None, "t", "high", [])
+    assert first is not None
+    assert temp_db.create_incident_if_new("R", "H", None, "other", "low", [9]) is None
+    world.execute("BEGIN IMMEDIATE")
+    tx_first = db_module.create_incident_if_new_tx(world, "R", "H2", None, "t", "high", [])
+    tx_again = db_module.create_incident_if_new_tx(world, "R", "H2", None, "other", "low", [9])
+    world.execute("COMMIT")
+    assert tx_first is not None and tx_again is None
 
 
 # ------------------------------ success path --------------------------------
@@ -239,6 +261,27 @@ def test_a_batch_with_no_findings_still_completes(world):
     outcome = run_detection(world, pk, T0)
     assert outcome.status is Status.COMPLETED and (outcome.incidents_created, outcome.incidents_existing) == (0, 0)
     assert incidents(world) == []
+
+
+def test_repeated_failed_logons_create_one_host_level_incident_through_real_ingest(world):
+    first = store(world, [failed_logon(rid, seconds=(rid - 1) * 30) for rid in range(1, 6)])
+    outcome = run_detection(world, first.batch_pk, T0)
+    assert (outcome.status, outcome.incidents_created, outcome.incidents_existing) == (
+        Status.COMPLETED, 1, 0)
+
+    incident = world.execute(
+        "SELECT rule, host, pid, severity, event_ids FROM incidents"
+    ).fetchone()
+    assert (incident["rule"], incident["host"], incident["pid"], incident["severity"]) == (
+        "R3_repeated_logon_failures", "WIN11-LAB", None, "high")
+    assert len(__import__("json").loads(incident["event_ids"])) == 5
+
+    second = store(world, [failed_logon(rid, seconds=(rid - 6) * 30)
+                           for rid in range(6, 11)])
+    replay = run_detection(world, second.batch_pk, T0 + timedelta(minutes=1))
+    assert (replay.status, replay.incidents_created, replay.incidents_existing) == (
+        Status.COMPLETED, 0, 1)
+    assert scalar(world, "SELECT COUNT(*) FROM incidents") == 1
 
 
 # --------------------------- detector failure path --------------------------
@@ -774,7 +817,7 @@ def test_ledger_module_is_framework_free_and_import_safe():
     assert done.stdout.strip() == "[]", done.stdout
 
 
-def test_detection_rules_are_unchanged_by_this_task():
+def test_existing_rules_still_match_rows_without_r3_authentication_fields():
     rows = [{"id": 1, "host": "H", "pid": 4, "process": "powershell.exe",
              "command_line": "powershell.exe -enc AAAA", "dest_ip": None},
             {"id": 2, "host": "H", "pid": 9, "process": "cmd.exe", "command_line": "", "dest_ip": None},

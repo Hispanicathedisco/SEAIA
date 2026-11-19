@@ -580,6 +580,10 @@ def create_incident_if_new(rule: str, host: str, pid: Optional[int], title: str,
                            severity: str, event_ids: List[int]) -> Optional[int]:
     with connect() as conn:
         try:
+            if pid is None and conn.execute(
+                    "SELECT 1 FROM incidents WHERE rule = ? AND host = ? AND pid IS NULL",
+                    (rule, host)).fetchone() is not None:
+                return None
             cur = conn.execute(
                 """INSERT INTO incidents
                    (rule, host, pid, title, severity, status, created_ts, event_ids)
@@ -604,6 +608,14 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
     returns ``None`` ("already exists"), exactly like the original, while any OTHER
     constraint or database error still raises instead of being mistaken for a duplicate.
     """
+    # SQLite UNIQUE constraints permit multiple NULL values. Explicitly close
+    # that gap so host-level rules (which intentionally have no process id) are
+    # idempotent too. The ledger caller holds BEGIN IMMEDIATE, so this check and
+    # insert are serialized with every competing detector.
+    if pid is None and conn.execute(
+            "SELECT 1 FROM incidents WHERE rule = ? AND host = ? AND pid IS NULL",
+            (rule, host)).fetchone() is not None:
+        return None
     cur = conn.execute(
         """INSERT INTO incidents
            (rule, host, pid, title, severity, status, created_ts, event_ids)

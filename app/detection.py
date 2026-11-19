@@ -1,8 +1,9 @@
 """Deterministic detection layer.
 
-Two rules from Phase 1:
+Rules:
   R1 — Encoded / obfuscated PowerShell execution.
   R2 — Suspicious process + outbound network activity on the same host+pid.
+  R3 — Five failed logons from one source/user within five minutes.
 """
 from __future__ import annotations
 import re
@@ -22,6 +23,9 @@ SUSPICIOUS_PROCS = {
 # Benign allowlist (never auto-flagged by R2)
 BENIGN_PROCS = {"explorer.exe", "svchost.exe", "chrome.exe", "firefox.exe",
                 "teams.exe", "notepad.exe"}
+
+R3_THRESHOLD = 5
+R3_WINDOW_MICROSECONDS = 5 * 60 * 1_000_000
 
 
 def _r1_check(ev: Dict[str, Any]) -> bool:
@@ -44,6 +48,47 @@ def _r2_check_group(group_events: List[Dict[str, Any]]) -> bool:
         if ev.get("dest_ip"):
             has_outbound = True
     return has_suspicious_process and has_outbound
+
+
+def _r3_incidents(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Find bounded bursts of validated Security 4625 events.
+
+    Detection receives at most one bounded ingest batch. Events without the
+    trusted collector timestamp, source IP, or username cannot contribute.
+    Each qualifying source/user group yields at most one proposal.
+    """
+    grouped: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
+    for ev in events:
+        epoch = ev.get("ts_epoch_us")
+        if (ev.get("channel") != "Security"
+                or ev.get("event_id") != 4625
+                or ev.get("event_type") != "authentication"
+                or ev.get("auth_result") != "failure"
+                or not isinstance(epoch, int) or isinstance(epoch, bool)
+                or not isinstance(ev.get("src_ip"), str) or not ev["src_ip"]
+                or not isinstance(ev.get("username"), str) or not ev["username"]):
+            continue
+        grouped[(ev["host"], ev["src_ip"], ev["username"])].append(ev)
+
+    incidents: List[Dict[str, Any]] = []
+    for (host, source_ip, _username), group in sorted(grouped.items()):
+        ordered = sorted(group, key=lambda item: (item["ts_epoch_us"], item["id"]))
+        start = 0
+        for end, item in enumerate(ordered):
+            while item["ts_epoch_us"] - ordered[start]["ts_epoch_us"] > R3_WINDOW_MICROSECONDS:
+                start += 1
+            window = ordered[start:end + 1]
+            if len(window) >= R3_THRESHOLD:
+                incidents.append({
+                    "rule": "R3_repeated_logon_failures",
+                    "host": host,
+                    "pid": None,
+                    "title": f"Repeated logon failures on {host} from {source_ip}",
+                    "severity": "high",
+                    "event_ids": [event["id"] for event in window],
+                })
+                break
+    return incidents
 
 
 def detect(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -80,5 +125,7 @@ def detect(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "severity": "medium",
                 "event_ids": [e["id"] for e in group],
             })
+
+    incidents.extend(_r3_incidents(events))
 
     return incidents
