@@ -54,8 +54,9 @@ def _r3_incidents(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Find bounded bursts of validated Security 4625 events.
 
     Detection receives at most one bounded ingest batch. Events without the
-    trusted collector timestamp, source IP, or username cannot contribute.
-    Each qualifying source/user group yields at most one proposal.
+    trusted collector timestamp or username cannot contribute. Source IP is
+    used when Windows supplies it; otherwise failures are grouped into a
+    separate source-unavailable bucket for the same host and username.
     """
     grouped: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
     for ev in events:
@@ -65,10 +66,11 @@ def _r3_incidents(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 or ev.get("event_type") != "authentication"
                 or ev.get("auth_result") != "failure"
                 or not isinstance(epoch, int) or isinstance(epoch, bool)
-                or not isinstance(ev.get("src_ip"), str) or not ev["src_ip"]
                 or not isinstance(ev.get("username"), str) or not ev["username"]):
             continue
-        grouped[(ev["host"], ev["src_ip"], ev["username"])].append(ev)
+        source_ip = ev.get("src_ip")
+        source_key = source_ip if isinstance(source_ip, str) and source_ip else ""
+        grouped[(ev["host"], source_key, ev["username"])].append(ev)
 
     incidents: List[Dict[str, Any]] = []
     for (host, source_ip, _username), group in sorted(grouped.items()):
@@ -79,11 +81,12 @@ def _r3_incidents(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 start += 1
             window = ordered[start:end + 1]
             if len(window) >= R3_THRESHOLD:
+                origin = f"from {source_ip}" if source_ip else "with source unavailable"
                 incidents.append({
                     "rule": "R3_repeated_logon_failures",
                     "host": host,
                     "pid": None,
-                    "title": f"Repeated logon failures on {host} from {source_ip}",
+                    "title": f"Repeated logon failures on {host} {origin}",
                     "severity": "high",
                     "event_ids": [event["id"] for event in window],
                 })

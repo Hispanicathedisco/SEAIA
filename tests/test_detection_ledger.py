@@ -49,7 +49,7 @@ def net(rid, pid, image=True, dest="203.0.113.7", **extra):
     return event
 
 
-def failed_logon(rid, seconds=0, source="192.0.2.50", username="MALWARE\\student"):
+def failed_logon(rid, seconds=0, source=None, username="MALWARE\\student"):
     return raw_ev(
         rid,
         ts=(datetime(2026, 11, 10, 14, 0, 0, tzinfo=timezone.utc)

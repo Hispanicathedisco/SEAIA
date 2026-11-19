@@ -244,6 +244,16 @@ def test_r3_never_combines_different_sources_or_users():
     assert "R3_repeated_logon_failures" not in _rules(detect(events))
 
 
+def test_r3_uses_a_separate_fallback_bucket_when_windows_omits_source_ip():
+    incidents = [item for item in detect([
+        _failed_logon(i, seconds=(i - 1) * 30, source=None) for i in range(1, 6)
+    ]) if item["rule"] == "R3_repeated_logon_failures"]
+    assert len(incidents) == 1
+    assert incidents[0]["title"] == (
+        "Repeated logon failures on WIN11-LAB with source unavailable")
+    assert incidents[0]["event_ids"] == [1, 2, 3, 4, 5]
+
+
 def test_r3_requires_collector_security_failure_fields_and_trusted_time():
     base = [_failed_logon(i) for i in range(1, 6)]
     for field, value in (
@@ -251,7 +261,6 @@ def test_r3_requires_collector_security_failure_fields_and_trusted_time():
         ("event_id", 4624),
         ("event_type", "process"),
         ("auth_result", "success"),
-        ("src_ip", None),
         ("username", None),
         ("ts_epoch_us", None),
     ):
