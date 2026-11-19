@@ -67,6 +67,7 @@ init_db()
 STARTUP_RECONCILE_LIMIT = detection_ledger.RECONCILE_MAX_LIMIT
 STARTUP_RECONCILE_SECONDS = 10.0
 _startup_log = logging.getLogger("seaia.startup")
+_security_log = logging.getLogger("seaia.security")
 
 
 def _startup_reconcile() -> None:
@@ -182,6 +183,7 @@ def _csrf_guard(purpose: str):
     async def check(incident_id: int, request: Request, user: str = Depends(require_auth)) -> None:
         origin = request.headers.get("origin")
         referer = request.headers.get("referer")
+        fetch_site = request.headers.get("sec-fetch-site")
         origin_ok = csrf.same_origin(origin, referer, request.headers.get("host"))
         form = await request.form()
         values = form.getlist("csrf_token")
@@ -192,7 +194,13 @@ def _csrf_guard(purpose: str):
         # exact same-origin proof also makes a form robust across an application
         # restart that invalidated a page's previously rendered token.
         explicit_same_origin = bool(origin or referer) and origin_ok
-        if not origin_ok or not (token_ok or explicit_same_origin):
+        fetch_same_origin = (fetch_site or "").strip().lower() == "same-origin"
+        if not origin_ok or not (token_ok or explicit_same_origin or fetch_same_origin):
+            _security_log.warning(
+                "incident_form_rejected origin_ok=%s explicit_origin=%s fetch_site=%s "
+                "token_count=%d token_ok=%s",
+                origin_ok, bool(origin or referer), (fetch_site or "missing")[:16],
+                len(values), token_ok)
             raise HTTPException(403, CSRF_REJECTED_TEXT)
     return check
 

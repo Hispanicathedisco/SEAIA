@@ -152,6 +152,13 @@ def test_explicit_same_origin_recovers_from_a_stale_token(app_world):
     assert response.status_code == 303
 
 
+def test_browser_fetch_metadata_recovers_from_a_stale_token(app_world):
+    app_world.script.append(ModelResponse(text=json.dumps({"answer": "ok", "citations": []})))
+    response = post(app_world, app_world.a, token="123.invalid",
+                    headers={"sec-fetch-site": "same-origin"})
+    assert response.status_code == 303
+
+
 def test_an_ineligible_or_unknown_incident_is_refused(app_world):
     from app import csrf
     assert token_from(page(app_world, app_world.c).text) is None           # no form, so no token is offered
