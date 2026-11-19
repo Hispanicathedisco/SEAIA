@@ -69,15 +69,15 @@ def test_process_context_requires_process_not_null(seed_events, make_event):
     assert out["found"] is False
 
 
-def test_process_context_returns_earliest_by_ts(seed_events, make_event):
+def test_process_context_returns_newest_by_ts(seed_events, make_event):
     seed_events([
         make_event(timestamp=_ts(15, 0), host="H", process="later.exe", pid=7),
         make_event(timestamp=_ts(14, 0), host="H", process="earliest.exe",
                    pid=7),
     ])
     out = get_process_context({"host": "H", "pid": 7})
-    # ORDER BY ts LIMIT 1 -> earliest timestamp wins.
-    assert out["process"] == "earliest.exe"
+    # Reused PIDs must resolve to the newest matching process instance.
+    assert out["process"] == "later.exe"
 
 
 def test_process_context_rejects_bad_args():

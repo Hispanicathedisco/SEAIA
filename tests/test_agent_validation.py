@@ -469,7 +469,7 @@ def test_model_visible_payloads_use_only_the_new_identity_names(ctx):
         assert "telemetry_id" in event and "source_event_id" in event
         assert "id" not in event and "event_id" not in event
     ctx_payload = tool_contents["b"]
-    assert ctx_payload["telemetry_id"] == 1 and ctx_payload["source_event_id"] == 4104
+    assert ctx_payload["telemetry_id"] == 2 and ctx_payload["source_event_id"] == 5156
     assert "event_id" not in ctx_payload and "id" not in ctx_payload
     for conn in tool_contents["c"]["connections"]:
         assert "telemetry_id" in conn and "id" not in conn and "event_id" not in conn

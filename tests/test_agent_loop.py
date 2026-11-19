@@ -126,7 +126,7 @@ def test_full_tool_loop_returns_a_validated_success(ctx):
     second_tools = tool_messages(client.requests[1])
     assert [m.tool_call_id for m in second_tools] == ["a"]
     payload = json.loads(second_tools[0].content)
-    assert payload["process"] == "powershell.exe" and payload["telemetry_id"] == 1
+    assert payload["process"] == "powershell.exe" and payload["telemetry_id"] == 2
 
     rows = audit(ctx)
     assert [r["tool_name"] for r in rows] == ["get_process_context",
@@ -203,7 +203,7 @@ def test_arguments_failing_pydantic_validation_are_rejected(ctx, raw_arguments):
     '{"host": "H", "pid": "4412"}',           # numeric string is coerced to int
     '{"host": "H", "pid": 1, "extra": 1}',    # unknown fields are ignored
 ])
-def test_lax_argument_models_of_the_other_two_tools_are_unchanged(ctx, raw_arguments):
+def test_valid_but_cross_host_arguments_are_rejected_by_incident_scope(ctx, raw_arguments):
     # EXISTING behavior pinned: get_process_context still ignores unknown
     # fields and coerces numeric strings. Only get_related_events now forbids
     # unknown arguments (to retire the ambiguous `event_ids` name safely).
@@ -213,7 +213,7 @@ def test_lax_argument_models_of_the_other_two_tools_are_unchanged(ctx, raw_argum
     ])
     run(ctx, client)
     rows = audit(ctx)
-    assert len(rows) == 1 and rows[0]["error"] is None
+    assert len(rows) == 1 and rows[0]["error"] == "out of incident scope"
 
 
 # ------------------------------ budget and bounds ----------------------------
@@ -248,10 +248,10 @@ def test_loop_is_bounded_when_the_model_never_stops_calling_tools(ctx, monkeypat
 
 
 def test_tool_results_sent_to_the_model_stay_within_12000_bytes(ctx, seed_events, make_event):
-    seed_events([make_event(timestamp=ts(14, 0, i % 60), host="BIG", event_id=1000 + i,
+    seed_events([make_event(timestamp=ts(14, 0, i % 60), host="WIN11-LAB", event_id=1000 + i,
                             process="p.exe", pid=7, command_line="\u00e9" * 400)
                  for i in range(60)])
-    args = json.dumps({"host": "BIG", "start_time": "2026-11-10T13:00:00+00:00",
+    args = json.dumps({"host": "WIN11-LAB", "start_time": "2026-11-10T13:00:00+00:00",
                        "end_time": "2026-11-10T15:00:00+00:00"})
     client = ScriptedClient([
         respond_tools(tool_call("get_related_events", args, id="a")),
@@ -286,7 +286,7 @@ def test_prompts_and_untrusted_telemetry_placement(ctx):
     assert user.role == "user"
     body = user.content
     assert body.index("<telemetry>") < body.index(injection) < body.index("</telemetry>")
-    assert f"Host: {ctx.incident['host']}" in body
+    assert body.index("<incident_data>") < body.index(ctx.incident["host"]) < body.index("</incident_data>")
     # The injected text did not change what the model may call.
     assert [t.name for t in client.requests[0].tools] == EXPECTED_TOOLS
 

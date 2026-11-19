@@ -401,7 +401,7 @@ def test_template_context_variables_are_exactly_the_narrow_set():
                            ("index.html", {"incidents"}),
                            ("base.html", {"user"}),
                            ("collectors.html", {"collectors"}),
-                           ("upload.html", set())):
+                           ("upload.html", {"csrf_token"})):
         source, _, _ = env.loader.get_source(env, name)
         assert meta.find_undeclared_variables(env.parse(source)) == expected, name
 

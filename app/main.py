@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from starlette.concurrency import run_in_threadpool
@@ -56,7 +57,8 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 validate_for_serving(settings)
 csrf.configure(settings.seaia_pass.reveal())
 
-app = FastAPI(title="SEAIA — Security Endpoint AI Agent")
+app = FastAPI(title="SEAIA — Security Endpoint AI Agent",
+              docs_url=None, redoc_url=None, openapi_url=None)
 init_db()
 
 # Live Windows telemetry (PM1). Startup order is pinned: configuration validation -> FastAPI creation ->
@@ -139,8 +141,23 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+            "form-action 'self'; object-src 'none'")
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if not request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+
 app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 # ------------------------- Auth -------------------------
@@ -177,6 +194,16 @@ require_chat_csrf = _csrf_guard("chat")
 require_investigation_csrf = _csrf_guard("investigate")
 
 
+async def require_upload_csrf(request: Request, user: str = Depends(require_auth)) -> None:
+    if not csrf.same_origin(request.headers.get("origin"), request.headers.get("referer"),
+                            request.headers.get("host")):
+        raise HTTPException(403, CSRF_REJECTED_TEXT)
+    form = await request.form()
+    values = form.getlist("csrf_token")
+    if len(values) != 1 or not csrf.verify(values[0], "upload:0", user):
+        raise HTTPException(403, CSRF_REJECTED_TEXT)
+
+
 # ------------------------- Routes -------------------------
 @app.get("/healthz")
 def healthz():
@@ -194,7 +221,7 @@ def index(request: Request, user: str = Depends(require_auth)):
 @app.get("/upload", response_class=HTMLResponse)
 def upload_form(request: Request, user: str = Depends(require_auth)):
     return templates.TemplateResponse(
-        request, "upload.html", {"user": user}
+        request, "upload.html", {"user": user, "csrf_token": csrf.issue("upload:0", user)}
     )
 
 
@@ -206,7 +233,8 @@ def collectors_page(request: Request, user: str = Depends(require_auth)):
 
 
 @app.post("/upload")
-async def upload(request: Request, user: str = Depends(require_auth)):
+async def upload(request: Request, user: str = Depends(require_auth),
+                 _csrf: None = Depends(require_upload_csrf)):
     # Manually parse the form data to avoid 422 validation errors
     form = await request.form()
     payload = form.get("payload")
@@ -220,7 +248,7 @@ async def upload(request: Request, user: str = Depends(require_auth)):
         raise HTTPException(400, f"Invalid JSON: {exc}") from exc
 
     raw_events: List[dict]
-    if isinstance(data, dict) and "events" in data:
+    if isinstance(data, dict) and isinstance(data.get("events"), list):
         raw_events = data["events"]
     elif isinstance(data, list):
         raw_events = data
@@ -228,7 +256,10 @@ async def upload(request: Request, user: str = Depends(require_auth)):
         raise HTTPException(400, "Expected a JSON list or {'events': [...]}")
 
     # Validate every event with Pydantic before touching the DB.
-    validated = [TelemetryEvent.model_validate(e) for e in raw_events]
+    try:
+        validated = [TelemetryEvent.model_validate(e) for e in raw_events]
+    except (ValidationError, TypeError):
+        raise HTTPException(400, "Telemetry events failed validation") from None
     event_dicts = [e.model_dump() for e in validated]
     ids = insert_events(event_dicts)
 

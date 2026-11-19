@@ -587,21 +587,7 @@ def get_events_for_incident(incident_id: int) -> List[Dict[str, Any]]:
 def create_incident_if_new(rule: str, host: str, pid: Optional[int], title: str,
                            severity: str, event_ids: List[int]) -> Optional[int]:
     with connect() as conn:
-        try:
-            if pid is None and conn.execute(
-                    "SELECT 1 FROM incidents WHERE rule = ? AND host = ? AND pid IS NULL",
-                    (rule, host)).fetchone() is not None:
-                return None
-            cur = conn.execute(
-                """INSERT INTO incidents
-                   (rule, host, pid, title, severity, status, created_ts, event_ids)
-                   VALUES (?,?,?,?,?, 'open', ?, ?)""",
-                (rule, host, pid, title, severity,
-                 datetime.now(timezone.utc).isoformat(), json.dumps(event_ids)),
-            )
-            return cur.lastrowid
-        except sqlite3.IntegrityError:
-            return None  # duplicate incident for same rule/host/pid
+        return create_incident_if_new_tx(conn, rule, host, pid, title, severity, event_ids)
 
 
 def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pid: Optional[int],
@@ -611,18 +597,29 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
 
     It never begins, commits, or rolls back: the incident row lives or dies with
     whatever else the caller's transaction does (detection ledger: incident rows and
-    the batch state change commit together). Idempotency comes from the existing
-    ``UNIQUE(rule, host, pid)`` constraint via ``ON CONFLICT DO NOTHING``: a duplicate
-    returns ``None`` ("already exists"), exactly like the original, while any OTHER
-    constraint or database error still raises instead of being mistaken for a duplicate.
+    the batch state change commit together). A duplicate returns ``None`` but
+    atomically merges its evidence into, and reopens, the existing incident.
     """
     # SQLite UNIQUE constraints permit multiple NULL values. Explicitly close
     # that gap so host-level rules (which intentionally have no process id) are
     # idempotent too. The ledger caller holds BEGIN IMMEDIATE, so this check and
     # insert are serialized with every competing detector.
-    if pid is None and conn.execute(
-            "SELECT 1 FROM incidents WHERE rule = ? AND host = ? AND pid IS NULL",
-            (rule, host)).fetchone() is not None:
+    existing = conn.execute(
+        "SELECT id, event_ids FROM incidents WHERE rule = ? AND host = ? AND "
+        + ("pid IS NULL" if pid is None else "pid = ?"),
+        (rule, host) if pid is None else (rule, host, pid)).fetchone()
+    if existing is not None:
+        try:
+            old_ids = json.loads(existing["event_ids"])
+        except (TypeError, ValueError):
+            old_ids = []
+        if not isinstance(old_ids, list):
+            old_ids = []
+        merged = list(dict.fromkeys(
+            value for value in old_ids + list(event_ids)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0))
+        conn.execute("UPDATE incidents SET event_ids = ?, status = 'open' WHERE id = ?",
+                     (json.dumps(merged), existing["id"]))
         return None
     cur = conn.execute(
         """INSERT INTO incidents

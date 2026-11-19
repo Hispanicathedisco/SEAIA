@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Tuple
 
 # R1 — encoded / obfuscated PowerShell
 POWERSHELL_PROCS = re.compile(r"(?i)\b(powershell|pwsh)(\.exe)?\s*$")
-ENCODED_FLAG = re.compile(r"(?i)(?:^|\s)-(?:enc|encodedcommand)\b")
+POWERSHELL_FLAG = re.compile(r"(?i)(?:^|\s)-([a-z]+)\b")
 
 # R2 — suspicious process set (narrow on purpose; the model does not decide this)
 SUSPICIOUS_PROCS = {
@@ -29,11 +29,13 @@ R3_WINDOW_MICROSECONDS = 5 * 60 * 1_000_000
 
 
 def _r1_check(ev: Dict[str, Any]) -> bool:
-    proc = (ev.get("process") or "").strip().lower()
+    proc = re.split(r"[\\/]", (ev.get("process") or "").strip().lower())[-1]
     cmd = (ev.get("command_line") or "")
     if not proc or not POWERSHELL_PROCS.search(proc):
         return False
-    return bool(ENCODED_FLAG.search(cmd))
+    return any(match.group(1).lower() in {"e", "ec"}
+               or "encodedcommand".startswith(match.group(1).lower())
+               for match in POWERSHELL_FLAG.finditer(cmd))
 
 
 def _r2_check_group(group_events: List[Dict[str, Any]]) -> bool:
@@ -42,7 +44,7 @@ def _r2_check_group(group_events: List[Dict[str, Any]]) -> bool:
     has_suspicious_process = False
     has_outbound = False
     for ev in group_events:
-        proc = (ev.get("process") or "").lower()
+        proc = re.split(r"[\\/]", (ev.get("process") or "").strip().lower())[-1]
         if proc in SUSPICIOUS_PROCS and proc not in BENIGN_PROCS:
             has_suspicious_process = True
         if ev.get("dest_ip"):

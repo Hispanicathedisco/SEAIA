@@ -114,10 +114,10 @@ def test_the_path_predicate_matches_only_the_collector_prefix():
     assert "path == prefix" in text and "path.startswith(prefix + '/')" in text
 
 
-def test_the_middleware_stack_order_is_unchanged():
+def test_the_middleware_stack_includes_security_headers():
     adds = [ast.unparse(n.value.args[0]) for n in TREE.body if isinstance(n, ast.Expr)
             and isinstance(n.value, ast.Call) and getattr(n.value.func, "attr", "") == "add_middleware"]
-    assert adds == ["BodySizeLimitMiddleware", "RateLimitMiddleware"]
+    assert adds == ["BodySizeLimitMiddleware", "RateLimitMiddleware", "SecurityHeadersMiddleware"]
 
 
 def test_startup_reconcile_is_bounded_configured_and_never_blocks_startup():
@@ -237,7 +237,7 @@ def test_the_route_inventory_is_exactly_the_analyst_routes_the_collector_routes_
         elif hasattr(route, "original_router"):
             paths |= {r.path for r in route.original_router.routes}
     analyst = {path for _, path in ANALYST_ROUTES}
-    framework = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+    framework = set()
     collector = {PREFIX + p for p in COLLECTOR_POSTS} | {PREFIX, PREFIX + "/{unmatched:path}"}
     assert paths == analyst | framework | collector | {"/static"}, sorted(paths ^ (analyst | framework | collector | {"/static"}))
     by_name = {}
@@ -291,7 +291,7 @@ def test_collector_tokens_get_the_analyst_401_on_every_analyst_route(client, met
         assert response.headers["www-authenticate"] == "Basic"
         assert response.content != collector_api.UNAUTHORIZED_RESPONSE.body
         assert token not in response.text and SENTINEL not in response.text
-        assert "cache-control" not in response.headers or response.headers["cache-control"] != "no-store"
+        assert response.headers["cache-control"] == "no-store"
     assert total_rows() == before
 
 
@@ -316,6 +316,37 @@ def test_static_assets_stay_public_by_design(client):
     assert client.get("/static/seaia.css").status_code == 200
     assert client.get("/static/seaia.css", headers=bearer(token)).status_code == 200
     assert client.get("/healthz").json() == {"status": "ok"}
+
+
+@needs_fastapi
+def test_framework_documentation_is_not_exposed(client):
+    for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        assert client.get(path).status_code == 404
+
+
+@needs_fastapi
+def test_security_headers_protect_authenticated_pages(client):
+    response = client.get("/", auth=analyst_auth())
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["cache-control"] == "no-store"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+@needs_fastapi
+def test_upload_requires_csrf_and_malformed_events_are_safe_400s(client):
+    from app import csrf
+    auth = analyst_auth()
+    token = csrf.issue("upload:0", auth[0])
+    payloads = ('{"events":5}', '[{"x":1}]')
+    assert client.post("/upload", auth=auth, data={"payload": "[]"}).status_code == 403
+    assert client.post("/upload", auth=auth, data={"csrf_token": token, "payload": "[]"},
+                       headers={"origin": "https://evil.example"}).status_code == 403
+    for payload in payloads:
+        response = client.post("/upload", auth=auth,
+                               data={"csrf_token": token, "payload": payload})
+        assert response.status_code == 400 and "Traceback" not in response.text
 
 
 @needs_fastapi

@@ -65,6 +65,19 @@ def test_r1_fires_on_enc_short_flag():
     assert "R1_encoded_powershell" in _rules(detect(events))
 
 
+def test_r1_fires_on_all_valid_short_encoded_command_prefixes():
+    for index, flag in enumerate(("-e", "-ec", "-en", "-enco", "-encodedcommand"), 1):
+        event = _ev(index, process=r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                    pid=100 + index, command_line=f"powershell.exe {flag} SQBFAFgA")
+        assert "R1_encoded_powershell" in _rules(detect([event])), flag
+
+
+def test_r1_does_not_guess_misspelled_flags():
+    event = _ev(1, process="powershell.exe", pid=10,
+                command_line="powershell.exe -EncodedCommax SQBFAFgA")
+    assert "R1_encoded_powershell" not in _rules(detect([event]))
+
+
 def test_r1_fires_for_pwsh():
     events = [
         _ev(1, process="pwsh.exe", pid=11,
@@ -118,6 +131,15 @@ def test_r2_fires_on_suspicious_process_with_outbound():
     assert inc["severity"] == "medium"
     # Groups by (host, pid); both rows belong to the incident.
     assert sorted(inc["event_ids"]) == [1, 2]
+
+
+def test_r2_normalizes_fully_qualified_windows_process_paths():
+    events = [
+        _ev(1, process=r"C:\Windows\System32\cmd.exe", pid=7010),
+        _ev(2, process=r"C:\Windows\System32\cmd.exe", pid=7010,
+            event_id=3, event_type="network", dest_ip="203.0.113.42", dest_port=443),
+    ]
+    assert "R2_suspicious_process_outbound" in _rules(detect(events))
 
 
 def test_r2_no_fire_without_outbound():

@@ -137,10 +137,11 @@ def test_scrollable_regions_are_keyboard_reachable_and_named():
 # --------------------------------- upload page ------------------------------
 
 def test_upload_page_content_and_form():
-    html = render("upload.html", user="u")
+    html = render("upload.html", user="u", csrf_token="token")
     assert re.search(r'<label class="field-label" for="payload">Telemetry JSON</label>', html)
     assert re.search(r'<textarea id="payload" name="payload"', html)
     assert '<form class="card" method="post" action="/upload">' in html
+    assert 'name="csrf_token" value="token"' in html
     assert "Import Telemetry</button>" in html
     assert "The default request limit is 2 MiB; deployments may configure a different limit." in html
     assert "events" in html and "list of events" in html

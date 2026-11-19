@@ -124,15 +124,16 @@ def test_tx_variant_creates_and_deduplicates_like_the_original(world):
     assert isinstance(first, int) and again is None and other > first      # (a skipped duplicate may burn an id)
     row = world.execute("SELECT * FROM incidents WHERE id = ?", (first,)).fetchone()
     assert (row["status"], row["title"], row["event_ids"], row["created_ts"]) == (
-        "open", "t", "[1, 2]", "2026-11-10T15:00:00+00:00")
+        "open", "t", "[1, 2, 9]", "2026-11-10T15:00:00+00:00")
     assert scalar(world, "SELECT COUNT(*) FROM incidents") == 2
 
 
-def test_original_create_incident_if_new_is_unchanged(temp_db):
+def test_original_create_incident_if_new_merges_later_evidence(temp_db):
     first = temp_db.create_incident_if_new("R2", "H", 5, "title", "medium", [4])
     assert isinstance(first, int)
     assert temp_db.create_incident_if_new("R2", "H", 5, "other", "high", [9]) is None
-    assert temp_db.get_incident(first)["title"] == "title"
+    row = temp_db.get_incident(first)
+    assert row["title"] == "title" and row["event_ids"] == "[4, 9]" and row["status"] == "open"
 
 
 def test_tx_variant_never_begins_commits_or_rolls_back(world):
