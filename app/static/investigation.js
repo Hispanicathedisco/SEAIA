@@ -1,5 +1,30 @@
 "use strict";
 
+function resetPendingStates() {
+  const overlay = document.querySelector("[data-investigation-overlay]");
+  const investigationSubmit = document.querySelector("[data-investigation-submit]");
+  const chatForm = document.querySelector("[data-chat-form]");
+  const chatSubmit = document.querySelector("[data-chat-submit]");
+  const chatPending = document.querySelector("[data-chat-pending]");
+
+  document.body.classList.remove("investigation-running");
+  if (overlay) overlay.hidden = true;
+  if (investigationSubmit) {
+    investigationSubmit.disabled = false;
+    investigationSubmit.removeAttribute("aria-busy");
+  }
+  if (chatForm) chatForm.removeAttribute("aria-busy");
+  if (chatSubmit) {
+    chatSubmit.disabled = false;
+    chatSubmit.removeAttribute("aria-disabled");
+  }
+  if (chatPending) chatPending.hidden = true;
+}
+
+// Browsers may restore a submitted page from their back/forward cache. Always
+// clear transient UI state because the request has already finished or failed.
+window.addEventListener("pageshow", resetPendingStates);
+
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.querySelector("[data-investigation-form]");
   const overlay = document.querySelector("[data-investigation-overlay]");

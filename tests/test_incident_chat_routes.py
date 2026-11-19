@@ -145,6 +145,13 @@ def test_a_same_origin_post_is_accepted(app_world):
     assert response.status_code == 303
 
 
+def test_explicit_same_origin_recovers_from_a_stale_token(app_world):
+    app_world.script.append(ModelResponse(text=json.dumps({"answer": "ok", "citations": []})))
+    response = post(app_world, app_world.a, token="123.invalid",
+                    headers={"origin": "http://testserver"})
+    assert response.status_code == 303
+
+
 def test_an_ineligible_or_unknown_incident_is_refused(app_world):
     from app import csrf
     assert token_from(page(app_world, app_world.c).text) is None           # no form, so no token is offered
@@ -246,6 +253,13 @@ def test_cross_origin_investigations_are_refused_even_with_a_valid_token(app_wor
     assert investigate(app_world, app_world.c, body, headers=headers).status_code == 403
     assert spy_investigation == []
     assert investigate(app_world, app_world.c, body, headers={"origin": "http://testserver"}).status_code == 303
+
+
+def test_same_origin_investigation_recovers_from_a_stale_token(app_world, spy_investigation):
+    response = investigate(app_world, app_world.c, "csrf_token=123.invalid",
+                           headers={"origin": "http://testserver"})
+    assert response.status_code == 303
+    assert spy_investigation == [app_world.c]
 
 
 def test_investigation_result_mapping_is_unchanged(app_world, monkeypatch):

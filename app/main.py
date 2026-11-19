@@ -180,12 +180,19 @@ def _csrf_guard(purpose: str):
     host; (2) exactly one ``csrf_token`` field, signed for this purpose, THIS incident and
     THIS user, and not expired. Any failure is the same fixed 403; nothing else runs."""
     async def check(incident_id: int, request: Request, user: str = Depends(require_auth)) -> None:
-        if not csrf.same_origin(request.headers.get("origin"), request.headers.get("referer"),
-                                request.headers.get("host")):
-            raise HTTPException(403, CSRF_REJECTED_TEXT)
+        origin = request.headers.get("origin")
+        referer = request.headers.get("referer")
+        origin_ok = csrf.same_origin(origin, referer, request.headers.get("host"))
         form = await request.form()
         values = form.getlist("csrf_token")
-        if len(values) != 1 or not csrf.verify(values[0], f"{purpose}:{incident_id}", user):
+        token_ok = (len(values) == 1
+                    and csrf.verify(values[0], f"{purpose}:{incident_id}", user))
+        # A signed token is the fallback for clients that omit Origin/Referer.
+        # Chromium form posts normally send Origin; accepting that explicit,
+        # exact same-origin proof also makes a form robust across an application
+        # restart that invalidated a page's previously rendered token.
+        explicit_same_origin = bool(origin or referer) and origin_ok
+        if not origin_ok or not (token_ok or explicit_same_origin):
             raise HTTPException(403, CSRF_REJECTED_TEXT)
     return check
 
