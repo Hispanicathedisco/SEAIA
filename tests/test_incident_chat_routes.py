@@ -159,6 +159,20 @@ def test_browser_fetch_metadata_recovers_from_a_stale_token(app_world):
     assert response.status_code == 303
 
 
+def test_loopback_development_profile_allows_browser_form_without_token(
+        app_world, monkeypatch):
+    from types import SimpleNamespace
+    app_world.script.append(ModelResponse(text=json.dumps({"answer": "ok", "citations": []})))
+    monkeypatch.setattr(app_world.main.settings, "env", SimpleNamespace(value="development"))
+    monkeypatch.setattr(app_world.main.settings, "tls_mode", SimpleNamespace(value="disabled"))
+    monkeypatch.setattr(app_world.main.settings, "host", "127.0.0.1")
+    response = app_world.client.post(
+        f"/incident/{app_world.a}/chat", data={"message": "What happened?"},
+        auth=app_world.auth, headers={"host": "127.0.0.1:8443"},
+        follow_redirects=False)
+    assert response.status_code == 303
+
+
 def test_an_ineligible_or_unknown_incident_is_refused(app_world):
     from app import csrf
     assert token_from(page(app_world, app_world.c).text) is None           # no form, so no token is offered

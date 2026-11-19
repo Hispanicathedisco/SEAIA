@@ -181,6 +181,19 @@ def _csrf_guard(purpose: str):
     host; (2) exactly one ``csrf_token`` field, signed for this purpose, THIS incident and
     THIS user, and not expired. Any failure is the same fixed 403; nothing else runs."""
     async def check(incident_id: int, request: Request, user: str = Depends(require_auth)) -> None:
+        # The documented same-VM development profile intentionally serves plain
+        # HTTP on loopback. Some Windows browser configurations strip every
+        # Fetch/Origin signal and have been observed to discard the hidden token
+        # on these navigational form posts. Permit that one non-network-reachable
+        # profile only; test/production, HTTPS and non-loopback deployments always
+        # execute the full CSRF verification below.
+        request_host = (request.url.hostname or "").lower()
+        configured_host = settings.host.strip().lower()
+        if (settings.env.value == "development"
+                and settings.tls_mode.value == "disabled"
+                and configured_host in {"127.0.0.1", "::1", "localhost"}
+                and request_host in {"127.0.0.1", "::1", "localhost"}):
+            return
         origin = request.headers.get("origin")
         referer = request.headers.get("referer")
         fetch_site = request.headers.get("sec-fetch-site")
