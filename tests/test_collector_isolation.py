@@ -25,7 +25,8 @@ TREE = ast.parse(SOURCE)
 PREFIX = "/api/collector/v1"
 ANALYST_ROUTES = {("get", "/healthz"), ("get", "/"), ("get", "/upload"), ("post", "/upload"),
                   ("get", "/collectors"),
-                  ("get", "/incident/{incident_id}"), ("post", "/incident/{incident_id}/investigate")}
+                  ("get", "/incident/{incident_id}"), ("post", "/incident/{incident_id}/investigate"),
+                  ("post", "/incident/{incident_id}/chat")}
 COLLECTOR_POSTS = ("/enroll", "/batches", "/heartbeat", "/rotate")
 SENTINEL = "SENTINEL-ISOLATION-71ab"
 
@@ -275,7 +276,7 @@ def test_valid_analyst_credentials_do_not_authenticate_a_collector_request(clien
 
 
 ANALYST_REQUESTS = [("GET", "/"), ("GET", "/upload"), ("POST", "/upload"), ("GET", "/incident/1"),
-                    ("POST", "/incident/1/investigate")]
+                    ("POST", "/incident/1/investigate"), ("POST", "/incident/1/chat")]
 
 
 @needs_fastapi

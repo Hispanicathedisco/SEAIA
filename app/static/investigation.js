@@ -21,3 +21,30 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 });
+
+// Follow-up chat: a pending state that blocks repeated submission. It only toggles
+// fixed server-rendered elements; it never inserts text or HTML into the page.
+document.addEventListener("DOMContentLoaded", () => {
+  const form = document.querySelector("[data-chat-form]");
+  if (!form) {
+    return;
+  }
+  const submit = form.querySelector("[data-chat-submit]");
+  const pending = form.querySelector("[data-chat-pending]");
+  let sent = false;
+  form.addEventListener("submit", (event) => {
+    if (sent) {
+      event.preventDefault();
+      return;
+    }
+    sent = true;
+    form.setAttribute("aria-busy", "true");
+    if (submit) {
+      submit.disabled = true;
+      submit.setAttribute("aria-disabled", "true");
+    }
+    if (pending) {
+      pending.hidden = false;
+    }
+  });
+});

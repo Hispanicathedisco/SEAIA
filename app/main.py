@@ -26,6 +26,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from starlette.concurrency import run_in_threadpool
+
+from . import chat as incident_chat
+from . import csrf
 from .auth import credentials_match
 from .config import settings, validate_for_serving
 from .db import (create_incident_if_new, get_events_by_ids, init_db,
@@ -42,6 +46,7 @@ from .telemetry.health_page import load_collectors_health
 # response; unexpected errors are logged server-side only.
 INVESTIGATION_ERROR_TEXT = "The investigation could not be completed."
 INVESTIGATION_SAVE_ERROR_TEXT = "The investigation result could not be saved."
+CSRF_REJECTED_TEXT = "The request could not be verified."
 
 BASE_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -49,6 +54,7 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 # Deployment validation runs BEFORE the database is touched and before the
 # application object exists, so an unsafe configuration never serves.
 validate_for_serving(settings)
+csrf.configure(settings.seaia_pass.reveal())
 
 app = FastAPI(title="SEAIA — Security Endpoint AI Agent")
 init_db()
@@ -149,6 +155,28 @@ def require_auth(creds: HTTPBasicCredentials = Depends(security)) -> str:
     return creds.username
 
 
+# ------------------------- CSRF -------------------------
+def _csrf_guard(purpose: str):
+    """Dependency for a state-changing incident form post (Basic auth is resent by browsers).
+
+    Runs after authentication: (1) the browser's Origin/Referer, when sent, must be this
+    host; (2) exactly one ``csrf_token`` field, signed for this purpose, THIS incident and
+    THIS user, and not expired. Any failure is the same fixed 403; nothing else runs."""
+    async def check(incident_id: int, request: Request, user: str = Depends(require_auth)) -> None:
+        if not csrf.same_origin(request.headers.get("origin"), request.headers.get("referer"),
+                                request.headers.get("host")):
+            raise HTTPException(403, CSRF_REJECTED_TEXT)
+        form = await request.form()
+        values = form.getlist("csrf_token")
+        if len(values) != 1 or not csrf.verify(values[0], f"{purpose}:{incident_id}", user):
+            raise HTTPException(403, CSRF_REJECTED_TEXT)
+    return check
+
+
+require_chat_csrf = _csrf_guard("chat")
+require_investigation_csrf = _csrf_guard("investigate")
+
+
 # ------------------------- Routes -------------------------
 @app.get("/healthz")
 def healthz():
@@ -226,16 +254,44 @@ async def upload(request: Request, user: str = Depends(require_auth)):
 def incident_detail(incident_id: int, request: Request,
                     user: str = Depends(require_auth)):
     # The presentation layer validates stored data and builds a narrow view;
-    # the template receives only ``page`` and ``user``.
+    # the template receives only ``page``, ``chat`` and ``user``.
     page = load_incident_page(incident_id)
     if page is None:
         raise HTTPException(404, "Incident not found")
+    # The chat panel exists only for an incident with a current saved report. The
+    # notice code and reference are re-validated against fixed sets by the view.
+    chat_view = incident_chat.build_chat_view(
+        incident_id, csrf.issue(f"chat:{incident_id}", user),
+        request.query_params.get("chat"), request.query_params.get("ref"))
     return templates.TemplateResponse(
-        request, "incident.html", {"user": user, "page": page})
+        request, "incident.html",
+        {"user": user, "page": page, "chat": chat_view,
+         "investigation_csrf": csrf.issue(f"investigate:{incident_id}", user)})
+
+
+@app.post("/incident/{incident_id}/chat")
+async def incident_chat_post(incident_id: int, request: Request,
+                             user: str = Depends(require_auth),
+                             _csrf: None = Depends(require_chat_csrf)):
+    form = await request.form()                     # already parsed (and cached) by the CSRF check
+    messages = form.getlist("message")
+    message = messages[0] if len(messages) == 1 and isinstance(messages[0], str) else None
+    result = await run_in_threadpool(incident_chat.ask, incident_id, message)
+    if result.status is incident_chat.ChatStatus.NOT_FOUND:
+        raise HTTPException(404, "Incident not found")
+    code = {incident_chat.ChatStatus.ANSWERED: "answered",
+            incident_chat.ChatStatus.INVALID_MESSAGE: "invalid_message",
+            incident_chat.ChatStatus.TURN_LIMIT: "turn_limit",
+            incident_chat.ChatStatus.NOT_ELIGIBLE: "not_eligible"}.get(result.status, "failed")
+    target = f"/incident/{incident_id}?chat={code}"
+    if code == "failed" and result.reference:
+        target += f"&ref={result.reference}"
+    return RedirectResponse(url=target + "#chat", status_code=303)
 
 
 @app.post("/incident/{incident_id}/investigate")
-def investigate(incident_id: int, user: str = Depends(require_auth)):
+def investigate(incident_id: int, user: str = Depends(require_auth),
+                _csrf: None = Depends(require_investigation_csrf)):
     # The service persists the typed outcome and returns a fixed result. No
     # exception type, message, or traceback ever reaches this response.
     result = run_investigation(incident_id, model=settings.llm_model)

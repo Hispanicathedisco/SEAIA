@@ -2,9 +2,8 @@
 
 Fetches the incident, runs the investigation, persists the typed outcome, and
 returns ONE fixed ``ServiceResult``. It never raises for expected outcomes and
-never returns, stores or exposes an exception, its type, its message, or a
-traceback: unexpected errors are logged server-side only (traceback in the log,
-nothing in any response or database row).
+never returns, stores, logs or exposes an exception, its type, its message, or
+a traceback. Unexpected errors produce fixed server-side messages only.
 
 Status semantics (see ``db.STATUS_*``):
   investigated      a validated report was persisted
@@ -58,21 +57,21 @@ def run_investigation(incident_id: int, *, model: Any = None,
         events = db.get_events_for_incident(incident_id)
         outcome = agent_module.investigate(incident, events, client=client)
     except Exception:  # noqa: BLE001 - unexpected; server-log only
-        logger.exception("unexpected error while investigating incident %s",
-                         incident_id)
+        logger.error("incident investigation failed unexpectedly for incident %s",
+                     incident_id)
         _mark_error_unrecorded(incident_id)
         return ServiceResult.UNEXPECTED_ERROR
 
     try:
         failure = agent_module.apply_outcome(incident_id, outcome, model=model)
     except PersistenceError:
-        logger.exception("could not persist the investigation outcome for "
-                         "incident %s", incident_id)
+        logger.error("could not persist the investigation outcome for incident %s",
+                     incident_id)
         _mark_error_unrecorded(incident_id)
         return ServiceResult.PERSISTENCE_FAILED
     except Exception:  # noqa: BLE001 - unexpected; server-log only
-        logger.exception("unexpected error while saving the outcome for "
-                         "incident %s", incident_id)
+        logger.error("unexpected error while saving the outcome for incident %s",
+                     incident_id)
         _mark_error_unrecorded(incident_id)
         return ServiceResult.UNEXPECTED_ERROR
 

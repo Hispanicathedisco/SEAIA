@@ -331,7 +331,8 @@ def test_route_detail_text_arguments_are_only_fixed_strings_or_fixed_constants()
 
 def test_main_hands_templates_only_the_narrow_view_models():
     tree = _main_tree()
-    for name, keys in (("incident_detail", {"user", "page"}), ("index", {"incidents", "user"})):
+    for name, keys in (("incident_detail", {"user", "page", "chat", "investigation_csrf"}),
+                       ("index", {"incidents", "user"})):
         fn = _function(tree, name)
         dicts = [n for n in ast.walk(fn) if isinstance(n, ast.Dict)]
         assert len(dicts) == 1

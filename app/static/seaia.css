@@ -451,3 +451,20 @@ textarea:focus-visible { border-color: var(--primary); }
 @media (forced-colors: active) {
   .badge, .panel, .card, .notice { border: 1px solid CanvasText; }
 }
+
+/* ---- incident follow-up chat (experimental) ---- */
+.panel-chat { border-left: 6px solid #5b3fa0; }
+.panel-tag-experimental { background: #efe9fb; color: #3d2a73; }
+.chat-notice { padding: .5rem .75rem; border-radius: 6px; background: #eef4ee; color: #1b4d26; }
+.chat-notice-error { background: #fdf1f0; color: #8c1d18; }
+.chat-log { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .75rem; }
+.chat-message { border: 1px solid #d6dbe3; border-radius: 8px; padding: .75rem 1rem; }
+.chat-message-user { background: #f5f7fa; }
+.chat-message-assistant { background: #ffffff; }
+.chat-label { margin: 0 0 .25rem; }
+.chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-form { display: grid; gap: .5rem; max-width: 48rem; }
+.chat-form textarea { width: 100%; font: inherit; padding: .5rem; }
+.chat-pending { display: flex; align-items: center; gap: .5rem; margin: 0; color: #3d2a73; }
+.chat-pending[hidden] { display: none; }
+.chat-pending .investigation-spinner { width: 1.25rem; height: 1.25rem; margin: 0; border-width: 3px; flex: none; }

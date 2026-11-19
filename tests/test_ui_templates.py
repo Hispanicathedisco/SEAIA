@@ -248,7 +248,8 @@ def test_static_mount_and_route_authentication_are_wired():
     assert set(routes) == {("get", "/healthz"), ("get", "/"), ("get", "/upload"),
                            ("get", "/collectors"),
                            ("post", "/upload"), ("get", "/incident/{incident_id}"),
-                           ("post", "/incident/{incident_id}/investigate")}
+                           ("post", "/incident/{incident_id}/investigate"),
+                           ("post", "/incident/{incident_id}/chat")}
     for key, body in routes.items():
         if key != ("get", "/healthz"):
             assert "Depends(require_auth)" in body, key
@@ -265,4 +266,4 @@ def test_route_inventory_is_the_analyst_routes_plus_exactly_one_included_collect
     assert len(includes) == 1 and ast.unparse(includes[0].args[0]) == "collector_router"
     decorated = [d for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                  for d in n.decorator_list]
-    assert len(decorated) == 7                                     # collector health is the sole new analyst route
+    assert len(decorated) == 8                                     # + collector health, + incident chat POST

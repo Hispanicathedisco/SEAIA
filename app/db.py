@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import (Any, Callable, Dict, Iterable, Iterator, List, Optional,
                     Tuple)
 
+from . import chat_schema
 from .config import settings
 from .telemetry import migrations as telemetry_migrations
 from .report_validation import (FailureCategory, FailureDetail,
@@ -356,6 +357,12 @@ def _apply_ingest_ledgers(conn: sqlite3.Connection) -> None:
     telemetry_migrations.apply_0005(conn, MigrationError)
 
 
+def _apply_incident_chat(conn: sqlite3.Connection) -> None:
+    # Incident-scoped follow-up chat tables, indexes and scope/append-only triggers
+    # (app/chat_schema.py), all in this migration's transaction.
+    chat_schema.apply_0006(conn, MigrationError)
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -369,6 +376,7 @@ MIGRATIONS: Tuple[Migration, ...] = (
     Migration(3, telemetry_migrations.MIGRATION_0003, _apply_telemetry_live_columns),
     Migration(4, telemetry_migrations.MIGRATION_0004, _apply_collector_registry),
     Migration(5, telemetry_migrations.MIGRATION_0005, _apply_ingest_ledgers),
+    Migration(6, chat_schema.MIGRATION_NAME, _apply_incident_chat),
 )
 
 

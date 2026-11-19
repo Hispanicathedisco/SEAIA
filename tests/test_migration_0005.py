@@ -25,6 +25,13 @@ SECURITY = Channel.SECURITY.value
 LEDGER_TABLES = ("ingest_batches", "ingest_rejections", "collector_status",
                  "collector_channel_state", "coverage_anomalies")
 PRE5 = 4                                    # migrations before this one
+UP_TO_0005 = MIGRATIONS[:PRE5 + 1]          # this file describes 0005: later migrations are never applied here
+
+
+def init_0005():
+    """``init_db()`` restricted to the migration history ending at 0005 (same path, same code)."""
+    settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+    _apply_migrations(settings.db_path, UP_TO_0005)
 
 
 @pytest.fixture
@@ -38,7 +45,7 @@ def point_at(monkeypatch):
 @pytest.fixture
 def migrated(tmp_path, point_at):
     path = point_at(new_path(tmp_path))
-    init_db()
+    init_0005()
     return path
 
 
@@ -113,7 +120,10 @@ def world(migrated):
 def test_registered_fifth_exactly_once():
     names = [(m.version, m.name) for m in MIGRATIONS]
     assert names[4] == (5, MIGRATION_NAME)
-    assert sum(1 for _v, n in names if n == MIGRATION_NAME) == 1 and len(names) == 5
+    assert sum(1 for _v, n in names if n == MIGRATION_NAME) == 1
+    # The history up to and including 0005 is fixed; later migrations may only be appended after it.
+    assert [n for _v, n in names[:5]] == ["0001_baseline_schema", "0002_investigation_failures",
+                                          "0003_telemetry_live_columns", "0004_collectors", MIGRATION_NAME]
 
 
 def test_recorded_and_all_objects_exist(migrated):
@@ -588,7 +598,7 @@ def test_preexisting_table_or_index_name_conflicts_fail_clearly_and_atomically(t
     run_sql(path, f"CREATE TABLE {name} (junk TEXT)")
     before, rows = snapshot(path), dump(path, "telemetry")
     with pytest.raises(MigrationError) as info:
-        init_db()
+        init_0005()
     message = str(info.value)
     assert name in message and MIGRATION_NAME in message and "rolled back" in message
     assert "junk" not in message
@@ -603,7 +613,7 @@ def test_preexisting_trigger_name_conflicts_fail_clearly_and_atomically(tmp_path
     run_sql(path, f"CREATE TRIGGER {name} BEFORE DELETE ON incidents BEGIN SELECT 1; END")
     before = snapshot(path)
     with pytest.raises(MigrationError) as info:
-        init_db()
+        init_0005()
     assert name in str(info.value) and "rolled back" in str(info.value)
     assert snapshot(path) == before and versions(path) == [1, 2, 3, 4]
     assert not set(LEDGER_TABLES) & objects(path, "table")
@@ -614,7 +624,7 @@ def test_conflicting_view_name_is_also_refused(tmp_path, point_at):
     upto4(path)
     run_sql(path, "CREATE VIEW ingest_batches AS SELECT 1 AS x")
     with pytest.raises(MigrationError):
-        init_db()
+        init_0005()
     assert versions(path) == [1, 2, 3, 4]
 
 
@@ -628,14 +638,14 @@ def test_interruption_rolls_back_every_task_7_object_and_a_rerun_completes(
     original = getattr(tsql, patch)
     monkeypatch.setattr(tsql, patch, original[:-1] + ((original[-1][0], "CREATE BROKEN NONSENSE"),))
     with pytest.raises(MigrationError) as info:
-        init_db()
+        init_0005()
     assert "rolled back" in str(info.value) and "NONSENSE" not in str(info.value)
     assert snapshot(path) == before and versions(path) == [1, 2, 3, 4]
     assert not set(LEDGER_TABLES) & objects(path, "table")
     assert not set(INDEX_NAMES) & objects(path, "index")
     assert not set(TRIGGER_NAMES) & objects(path, "trigger")
     monkeypatch.setattr(tsql, patch, original)
-    init_db()
+    init_0005()
     assert versions(path) == [1, 2, 3, 4, 5] and set(TRIGGER_NAMES) <= objects(path, "trigger")
 
 
@@ -652,7 +662,7 @@ def test_crash_after_the_last_statement_but_before_commit_rolls_back(tmp_path, p
     with pytest.raises(MigrationError):
         _apply_migrations(path, MIGRATIONS[:PRE5] + (Migration(5, MIGRATION_NAME, crashing),))
     assert snapshot(path) == before and versions(path) == [1, 2, 3, 4]
-    init_db()
+    init_0005()
     assert versions(path) == [1, 2, 3, 4, 5]
 
 
@@ -675,7 +685,7 @@ def test_upgrade_from_version_2_preserves_legacy_data(tmp_path, point_at):
     make_legacy_db(path)
     _apply_migrations(path, MIGRATIONS[:2])
     before = {t: dump(path, t) for t in ("telemetry", "incidents", "tool_calls", "assessments")}
-    init_db()
+    init_0005()
     assert versions(path) == [1, 2, 3, 4, 5]
     assert {t: dump(path, t) for t in before} == before
     assert set(LEDGER_TABLES) <= objects(path, "table")
@@ -689,7 +699,7 @@ def test_upgrade_from_version_4_preserves_registry_and_telemetry(tmp_path, point
     insert(path, "telemetry", ts="2026-11-10T14:00:00+00:00", host="ws-01", event_id=7,
            collector_id=cid(), ingest_source="collector")
     before = {t: dump(path, t) for t in ("telemetry", "collectors", "collector_audit", "incidents")}
-    init_db()
+    init_0005()
     assert versions(path) == [1, 2, 3, 4, 5]
     assert {t: dump(path, t) for t in before} == before
     assert objects(path, "trigger") >= set(TRIGGER_NAMES)
@@ -701,7 +711,7 @@ def test_upgrade_from_a_raw_baseline_database_and_from_nothing(tmp_path, point_a
         path = point_at(new_path(tmp_path, name))
         if legacy:
             make_legacy_db(path)
-        init_db()
+        init_0005()
         assert versions(path) == [1, 2, 3, 4, 5]
         assert current_schema_version() == 5
 
@@ -711,7 +721,7 @@ def test_upgrade_from_a_raw_baseline_database_and_from_nothing(tmp_path, point_a
 @pytest.mark.parametrize("known", range(1, 5))
 def test_older_migration_lists_refuse_a_version_5_database(tmp_path, known):
     path = new_path(tmp_path)
-    _apply_migrations(path, MIGRATIONS)
+    _apply_migrations(path, UP_TO_0005)
     before, state = snapshot(path), dump(path, "schema_migrations")
     with pytest.raises(MigrationError) as info:
         _apply_migrations(path, MIGRATIONS[:known])
@@ -722,7 +732,7 @@ def test_older_migration_lists_refuse_a_version_5_database(tmp_path, known):
 def test_init_db_is_idempotent(migrated):
     first, state = snapshot(migrated), get_migration_state()
     for _ in range(3):
-        init_db()
+        init_0005()
     assert snapshot(migrated) == first and get_migration_state() == state
 
 
@@ -735,7 +745,7 @@ def test_concurrent_initialization_applies_exactly_once(tmp_path, point_at):
     def worker():
         try:
             barrier.wait(timeout=10)
-            init_db()
+            init_0005()
         except BaseException as exc:                                # noqa: BLE001
             errors.append(exc)
 
