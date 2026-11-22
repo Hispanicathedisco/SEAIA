@@ -21,6 +21,7 @@ EXPECTED_MIGRATIONS = (
     (4, "0004_collectors"),
     (5, "0005_ingest_ledgers"),
     (6, "0006_incident_chat"),
+    (7, "0007_incident_last_triggered"),
 )
 LATEST_VERSION = len(EXPECTED_MIGRATIONS)
 NEXT_VERSION = len(MIGRATIONS) + 1          # version for test-only extra migrations
@@ -30,6 +31,8 @@ NEXT_VERSION = len(MIGRATIONS) + 1          # version for test-only extra migrat
 ORIGINAL_TELEMETRY_COLUMNS = ("id", "ts", "host", "event_id", "event_type", "process",
                               "pid", "parent_pid", "parent_process", "command_line",
                               "username", "dest_ip", "dest_port")
+ORIGINAL_INCIDENT_COLUMNS = ("id", "rule", "host", "pid", "title", "severity", "status",
+                             "created_ts", "event_ids")
 
 EXPECTED_TABLES = {"telemetry", "incidents", "tool_calls", "assessments",
                    "schema_migrations", "investigation_failures",
@@ -59,6 +62,8 @@ def dump(path, table):
         columns = "*"
         if table == "telemetry":                 # never SELECT * on the evolving table
             columns = ", ".join(ORIGINAL_TELEMETRY_COLUMNS)
+        elif table == "incidents":               # migration 7 adds recency metadata
+            columns = ", ".join(ORIGINAL_INCIDENT_COLUMNS)
         return conn.execute(f"SELECT {columns} FROM {table} ORDER BY 1").fetchall()
     finally:
         conn.close()

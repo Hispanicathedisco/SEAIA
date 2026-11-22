@@ -118,13 +118,17 @@ def test_tx_variant_creates_and_deduplicates_like_the_original(world):
     world.execute("BEGIN IMMEDIATE")
     first = db_module.create_incident_if_new_tx(world, "R1", "H", 7, "t", "high", [1, 2],
                                                 created_ts="2026-11-10T15:00:00+00:00")
-    again = db_module.create_incident_if_new_tx(world, "R1", "H", 7, "t2", "low", [9])
+    again = db_module.create_incident_if_new_tx(
+        world, "R1", "H", 7, "t2", "low", [9],
+        created_ts="2026-11-10T16:00:00+00:00")
     other = db_module.create_incident_if_new_tx(world, "R1", "H", 8, "t", "high", [3])
     world.execute("COMMIT")
     assert isinstance(first, int) and again is None and other > first      # (a skipped duplicate may burn an id)
     row = world.execute("SELECT * FROM incidents WHERE id = ?", (first,)).fetchone()
-    assert (row["status"], row["title"], row["event_ids"], row["created_ts"]) == (
-        "open", "t", "[1, 2, 9]", "2026-11-10T15:00:00+00:00")
+    assert (row["status"], row["title"], row["event_ids"], row["created_ts"],
+            row["last_triggered_ts"]) == (
+        "open", "t", "[1, 2, 9]", "2026-11-10T15:00:00+00:00",
+        "2026-11-10T16:00:00+00:00")
     assert scalar(world, "SELECT COUNT(*) FROM incidents") == 2
 
 
@@ -134,6 +138,27 @@ def test_original_create_incident_if_new_merges_later_evidence(temp_db):
     assert temp_db.create_incident_if_new("R2", "H", 5, "other", "high", [9]) is None
     row = temp_db.get_incident(first)
     assert row["title"] == "title" and row["event_ids"] == "[4, 9]" and row["status"] == "open"
+
+
+def test_reopened_incident_moves_to_the_top_without_changing_creation_time(temp_db):
+    with temp_db.connect() as conn:
+        first = temp_db.create_incident_if_new_tx(
+            conn, "R3", "H", None, "first", "high", [1],
+            created_ts="2026-11-10T10:00:00+00:00")
+        second = temp_db.create_incident_if_new_tx(
+            conn, "R2", "H", 7, "second", "medium", [2],
+            created_ts="2026-11-10T11:00:00+00:00")
+    assert [row["id"] for row in temp_db.list_incidents()] == [second, first]
+
+    with temp_db.connect() as conn:
+        assert temp_db.create_incident_if_new_tx(
+            conn, "R3", "H", None, "duplicate", "high", [3],
+            created_ts="2026-11-10T12:00:00+00:00") is None
+
+    rows = temp_db.list_incidents()
+    assert [row["id"] for row in rows] == [first, second]
+    assert rows[0]["created_ts"] == "2026-11-10T10:00:00+00:00"
+    assert rows[0]["last_triggered_ts"] == "2026-11-10T12:00:00+00:00"
 
 
 def test_tx_variant_never_begins_commits_or_rolls_back(world):

@@ -420,7 +420,7 @@ def test_the_migration_creates_exactly_the_chat_objects(world):
     with conn() as c:
         names = {r[0] for r in c.execute("SELECT name FROM sqlite_master")}
     assert set(chat_schema.TABLE_NAMES + chat_schema.INDEX_NAMES + chat_schema.TRIGGER_NAMES) <= names
-    assert db.MIGRATIONS[-1].name == chat_schema.MIGRATION_NAME
+    assert any(migration.name == chat_schema.MIGRATION_NAME for migration in db.MIGRATIONS)
 
 
 # ================================== CSRF ======================================

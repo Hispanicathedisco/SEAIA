@@ -363,6 +363,38 @@ def _apply_incident_chat(conn: sqlite3.Connection) -> None:
     chat_schema.apply_0006(conn, MigrationError)
 
 
+def _apply_incident_last_triggered(conn: sqlite3.Connection) -> None:
+    """Add alert recency without changing the incident's original creation time.
+
+    Existing rows are back-filled from their newest cited telemetry timestamp so
+    an incident that was already reopened before this migration is surfaced too.
+    The migration is additive and runs inside the migration transaction.
+    """
+    conn.execute("ALTER TABLE incidents ADD COLUMN last_triggered_ts TEXT")
+    for row in conn.execute(
+            "SELECT id, created_ts, event_ids FROM incidents ORDER BY id").fetchall():
+        newest = row["created_ts"]
+        try:
+            ids = json.loads(row["event_ids"])
+        except (TypeError, ValueError):
+            ids = []
+        valid_ids = [value for value in ids
+                     if isinstance(value, int) and not isinstance(value, bool) and value > 0]
+        for offset in range(0, len(valid_ids), 500):
+            chunk = valid_ids[offset:offset + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            found = conn.execute(
+                f"SELECT MAX(ts) FROM telemetry WHERE id IN ({placeholders})", chunk
+            ).fetchone()[0]
+            if isinstance(found, str) and found > newest:
+                newest = found
+        conn.execute("UPDATE incidents SET last_triggered_ts = ? WHERE id = ?",
+                     (newest, row["id"]))
+    conn.execute(
+        "CREATE INDEX ix_incidents_last_triggered "
+        "ON incidents(last_triggered_ts DESC, id DESC)")
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -377,6 +409,7 @@ MIGRATIONS: Tuple[Migration, ...] = (
     Migration(4, telemetry_migrations.MIGRATION_0004, _apply_collector_registry),
     Migration(5, telemetry_migrations.MIGRATION_0005, _apply_ingest_ledgers),
     Migration(6, chat_schema.MIGRATION_NAME, _apply_incident_chat),
+    Migration(7, "0007_incident_last_triggered", _apply_incident_last_triggered),
 )
 
 
@@ -604,6 +637,8 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
     # that gap so host-level rules (which intentionally have no process id) are
     # idempotent too. The ledger caller holds BEGIN IMMEDIATE, so this check and
     # insert are serialized with every competing detector.
+    triggered_ts = (created_ts if created_ts is not None
+                    else datetime.now(timezone.utc).isoformat())
     existing = conn.execute(
         "SELECT id, event_ids FROM incidents WHERE rule = ? AND host = ? AND "
         + ("pid IS NULL" if pid is None else "pid = ?"),
@@ -618,17 +653,18 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
         merged = list(dict.fromkeys(
             value for value in old_ids + list(event_ids)
             if isinstance(value, int) and not isinstance(value, bool) and value > 0))
-        conn.execute("UPDATE incidents SET event_ids = ?, status = 'open' WHERE id = ?",
-                     (json.dumps(merged), existing["id"]))
+        conn.execute(
+            "UPDATE incidents SET event_ids = ?, status = 'open', last_triggered_ts = ? "
+            "WHERE id = ?", (json.dumps(merged), triggered_ts, existing["id"]))
         return None
     cur = conn.execute(
         """INSERT INTO incidents
-           (rule, host, pid, title, severity, status, created_ts, event_ids)
-           VALUES (?,?,?,?,?, 'open', ?, ?)
+           (rule, host, pid, title, severity, status, created_ts, event_ids,
+            last_triggered_ts)
+           VALUES (?,?,?,?,?, 'open', ?, ?, ?)
            ON CONFLICT (rule, host, pid) DO NOTHING""",
         (rule, host, pid, title, severity,
-         created_ts if created_ts is not None else datetime.now(timezone.utc).isoformat(),
-         json.dumps(event_ids)),
+         triggered_ts, json.dumps(event_ids), triggered_ts),
     )
     return cur.lastrowid if cur.rowcount == 1 else None
 
@@ -636,7 +672,8 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
 def list_incidents() -> List[Dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM incidents ORDER BY id DESC").fetchall()
+            "SELECT * FROM incidents "
+            "ORDER BY COALESCE(last_triggered_ts, created_ts) DESC, id DESC").fetchall()
     return [dict(r) for r in rows]
 
 
