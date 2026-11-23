@@ -25,7 +25,7 @@ def get_process_context(args: Dict[str, Any]) -> Dict[str, Any]:
         row = conn.execute(
             """SELECT * FROM telemetry
                WHERE host = ? AND pid = ? AND process IS NOT NULL
-               ORDER BY ts LIMIT 1""",
+               ORDER BY ts DESC, id DESC LIMIT 1""",
             (a.host, a.pid),
         ).fetchone()
     if not row:

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import (Any, Callable, Dict, Iterable, Iterator, List, Optional,
                     Tuple)
 
+from . import chat_schema
 from .config import settings
 from .telemetry import migrations as telemetry_migrations
 from .report_validation import (FailureCategory, FailureDetail,
@@ -88,6 +89,7 @@ CREATE TABLE IF NOT EXISTS assessments (
 BUSY_TIMEOUT_SECONDS = 30
 MAX_DETAILS_JSON_BYTES = 4096          # UTF-8 bytes of the encoded failure details
 MAX_REPORT_JSON_BYTES = 128 * 1024     # UTF-8 bytes of a stored report
+MAX_INCIDENT_EVENT_IDS = 500           # newest evidence retained per incident
 _MODEL_RE = re.compile(r"[A-Za-z0-9._:/-]{1,128}")
 _MIGRATION_NAME_RE = re.compile(r"[0-9]{4}_[a-z0-9_]{1,60}")
 
@@ -356,6 +358,44 @@ def _apply_ingest_ledgers(conn: sqlite3.Connection) -> None:
     telemetry_migrations.apply_0005(conn, MigrationError)
 
 
+def _apply_incident_chat(conn: sqlite3.Connection) -> None:
+    # Incident-scoped follow-up chat tables, indexes and scope/append-only triggers
+    # (app/chat_schema.py), all in this migration's transaction.
+    chat_schema.apply_0006(conn, MigrationError)
+
+
+def _apply_incident_last_triggered(conn: sqlite3.Connection) -> None:
+    """Add alert recency without changing the incident's original creation time.
+
+    Existing rows are back-filled from their newest cited telemetry timestamp so
+    an incident that was already reopened before this migration is surfaced too.
+    The migration is additive and runs inside the migration transaction.
+    """
+    conn.execute("ALTER TABLE incidents ADD COLUMN last_triggered_ts TEXT")
+    for row in conn.execute(
+            "SELECT id, created_ts, event_ids FROM incidents ORDER BY id").fetchall():
+        newest = row["created_ts"]
+        try:
+            ids = json.loads(row["event_ids"])
+        except (TypeError, ValueError):
+            ids = []
+        valid_ids = [value for value in ids
+                     if isinstance(value, int) and not isinstance(value, bool) and value > 0]
+        for offset in range(0, len(valid_ids), 500):
+            chunk = valid_ids[offset:offset + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            found = conn.execute(
+                f"SELECT MAX(ts) FROM telemetry WHERE id IN ({placeholders})", chunk
+            ).fetchone()[0]
+            if isinstance(found, str) and found > newest:
+                newest = found
+        conn.execute("UPDATE incidents SET last_triggered_ts = ? WHERE id = ?",
+                     (newest, row["id"]))
+    conn.execute(
+        "CREATE INDEX ix_incidents_last_triggered "
+        "ON incidents(last_triggered_ts DESC, id DESC)")
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -369,6 +409,8 @@ MIGRATIONS: Tuple[Migration, ...] = (
     Migration(3, telemetry_migrations.MIGRATION_0003, _apply_telemetry_live_columns),
     Migration(4, telemetry_migrations.MIGRATION_0004, _apply_collector_registry),
     Migration(5, telemetry_migrations.MIGRATION_0005, _apply_ingest_ledgers),
+    Migration(6, chat_schema.MIGRATION_NAME, _apply_incident_chat),
+    Migration(7, "0007_incident_last_triggered", _apply_incident_last_triggered),
 )
 
 
@@ -579,21 +621,7 @@ def get_events_for_incident(incident_id: int) -> List[Dict[str, Any]]:
 def create_incident_if_new(rule: str, host: str, pid: Optional[int], title: str,
                            severity: str, event_ids: List[int]) -> Optional[int]:
     with connect() as conn:
-        try:
-            if pid is None and conn.execute(
-                    "SELECT 1 FROM incidents WHERE rule = ? AND host = ? AND pid IS NULL",
-                    (rule, host)).fetchone() is not None:
-                return None
-            cur = conn.execute(
-                """INSERT INTO incidents
-                   (rule, host, pid, title, severity, status, created_ts, event_ids)
-                   VALUES (?,?,?,?,?, 'open', ?, ?)""",
-                (rule, host, pid, title, severity,
-                 datetime.now(timezone.utc).isoformat(), json.dumps(event_ids)),
-            )
-            return cur.lastrowid
-        except sqlite3.IntegrityError:
-            return None  # duplicate incident for same rule/host/pid
+        return create_incident_if_new_tx(conn, rule, host, pid, title, severity, event_ids)
 
 
 def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pid: Optional[int],
@@ -603,27 +631,46 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
 
     It never begins, commits, or rolls back: the incident row lives or dies with
     whatever else the caller's transaction does (detection ledger: incident rows and
-    the batch state change commit together). Idempotency comes from the existing
-    ``UNIQUE(rule, host, pid)`` constraint via ``ON CONFLICT DO NOTHING``: a duplicate
-    returns ``None`` ("already exists"), exactly like the original, while any OTHER
-    constraint or database error still raises instead of being mistaken for a duplicate.
+    the batch state change commit together). A duplicate returns ``None`` but
+    atomically merges its evidence into, and reopens, the existing incident.
     """
     # SQLite UNIQUE constraints permit multiple NULL values. Explicitly close
     # that gap so host-level rules (which intentionally have no process id) are
     # idempotent too. The ledger caller holds BEGIN IMMEDIATE, so this check and
     # insert are serialized with every competing detector.
-    if pid is None and conn.execute(
-            "SELECT 1 FROM incidents WHERE rule = ? AND host = ? AND pid IS NULL",
-            (rule, host)).fetchone() is not None:
+    triggered_ts = (created_ts if created_ts is not None
+                    else datetime.now(timezone.utc).isoformat())
+    new_ids = list(dict.fromkeys(
+        value for value in event_ids
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+    ))[-MAX_INCIDENT_EVENT_IDS:]
+    existing = conn.execute(
+        "SELECT id, event_ids FROM incidents WHERE rule = ? AND host = ? AND "
+        + ("pid IS NULL" if pid is None else "pid = ?"),
+        (rule, host) if pid is None else (rule, host, pid)).fetchone()
+    if existing is not None:
+        try:
+            old_ids = json.loads(existing["event_ids"])
+        except (TypeError, ValueError):
+            old_ids = []
+        if not isinstance(old_ids, list):
+            old_ids = []
+        merged = list(dict.fromkeys(
+            value for value in old_ids + new_ids
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0))
+        merged = merged[-MAX_INCIDENT_EVENT_IDS:]
+        conn.execute(
+            "UPDATE incidents SET event_ids = ?, status = 'open', last_triggered_ts = ? "
+            "WHERE id = ?", (json.dumps(merged), triggered_ts, existing["id"]))
         return None
     cur = conn.execute(
         """INSERT INTO incidents
-           (rule, host, pid, title, severity, status, created_ts, event_ids)
-           VALUES (?,?,?,?,?, 'open', ?, ?)
+           (rule, host, pid, title, severity, status, created_ts, event_ids,
+            last_triggered_ts)
+           VALUES (?,?,?,?,?, 'open', ?, ?, ?)
            ON CONFLICT (rule, host, pid) DO NOTHING""",
         (rule, host, pid, title, severity,
-         created_ts if created_ts is not None else datetime.now(timezone.utc).isoformat(),
-         json.dumps(event_ids)),
+         triggered_ts, json.dumps(new_ids), triggered_ts),
     )
     return cur.lastrowid if cur.rowcount == 1 else None
 
@@ -631,7 +678,8 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
 def list_incidents() -> List[Dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM incidents ORDER BY id DESC").fetchall()
+            "SELECT * FROM incidents "
+            "ORDER BY COALESCE(last_triggered_ts, created_ts) DESC, id DESC").fetchall()
     return [dict(r) for r in rows]
 
 

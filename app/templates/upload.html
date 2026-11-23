@@ -18,6 +18,7 @@
 </section>
 
 <form class="card" method="post" action="/upload">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="notice notice-warning" id="payload-warning" role="note">
     <strong>Do not upload secrets.</strong> Remove passwords, credentials, API keys, tokens and
     any unrelated sensitive data before importing.

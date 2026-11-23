@@ -397,11 +397,11 @@ def test_template_context_variables_are_exactly_the_narrow_set():
     # Names each template itself reads from its context. incident.html reads
     # only `page`; index.html only `incidents`; `user` is read by base.html.
     env = jinja_env()
-    for name, expected in (("incident.html", {"page"}),
+    for name, expected in (("incident.html", {"page", "chat", "investigation_csrf"}),
                            ("index.html", {"incidents"}),
                            ("base.html", {"user"}),
                            ("collectors.html", {"collectors"}),
-                           ("upload.html", set())):
+                           ("upload.html", {"csrf_token"})):
         source, _, _ = env.loader.get_source(env, name)
         assert meta.find_undeclared_variables(env.parse(source)) == expected, name
 

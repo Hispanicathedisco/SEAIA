@@ -126,7 +126,7 @@ def authenticate(db, token, when=None):
         conn.close()
 
 
-def header_ok(out, db_path, version="5"):
+def header_ok(out, db_path, version=str(len(MIGRATIONS))):
     lines = out.splitlines()
     return lines[:3] == [f"database: {pathlib.Path(db_path).resolve()}", f"schema_version: {version}",
                          f"code_schema_version: {len(MIGRATIONS)}"]

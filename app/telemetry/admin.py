@@ -55,6 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Sequence, TextIO, Tuple
 
+from app import chat_schema
 from app import config as appconfig
 from app import db as appdb
 from . import detection_ledger
@@ -427,6 +428,11 @@ _REQUIRED_OBJECTS = {
         _objects("table", (n for n, _ in telemetry_sql.LEDGER_TABLES))
         + _objects("index", (n for n, _ in telemetry_sql.LEDGER_INDEXES))
         + _objects("trigger", (n for n, _ in telemetry_sql.LEDGER_TRIGGERS))),
+    chat_schema.MIGRATION_NAME: (
+        _objects("table", chat_schema.TABLE_NAMES)
+        + _objects("index", chat_schema.INDEX_NAMES)
+        + _objects("trigger", chat_schema.TRIGGER_NAMES)),
+    "0007_incident_last_triggered": (("index", "ix_incidents_last_triggered"),),
 }
 
 

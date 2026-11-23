@@ -91,9 +91,9 @@ def test_get_process_context_returns_exactly_the_existing_keys(collector_rows):
     out = get_process_context({"host": HOST, "pid": 4412})
     assert set(out) == PROCESS_CONTEXT_KEYS
     assert out["found"] is True and out["process"] == "powershell.exe"
-    assert out["command_line"] == "powershell.exe -enc AAAA" and out["user"] == "LAB\\student"
-    assert out["parent_pid"] == 700 and out["parent_process"] == "explorer.exe"
-    assert out["source_event_id"] == 1 and out["timestamp"] == "2026-11-10T14:02:11.250000+00:00"
+    assert out["telemetry_id"] == collector_rows[-1] and out["command_line"] is None
+    assert out["parent_pid"] is None and out["parent_process"] is None
+    assert out["source_event_id"] == 3 and out["timestamp"] == "2026-11-10T14:02:20+00:00"
 
 
 def test_get_related_events_returns_exactly_the_existing_keys(collector_rows):

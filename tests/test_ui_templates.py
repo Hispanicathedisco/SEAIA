@@ -137,10 +137,11 @@ def test_scrollable_regions_are_keyboard_reachable_and_named():
 # --------------------------------- upload page ------------------------------
 
 def test_upload_page_content_and_form():
-    html = render("upload.html", user="u")
+    html = render("upload.html", user="u", csrf_token="token")
     assert re.search(r'<label class="field-label" for="payload">Telemetry JSON</label>', html)
     assert re.search(r'<textarea id="payload" name="payload"', html)
     assert '<form class="card" method="post" action="/upload">' in html
+    assert 'name="csrf_token" value="token"' in html
     assert "Import Telemetry</button>" in html
     assert "The default request limit is 2 MiB; deployments may configure a different limit." in html
     assert "events" in html and "list of events" in html
@@ -248,7 +249,8 @@ def test_static_mount_and_route_authentication_are_wired():
     assert set(routes) == {("get", "/healthz"), ("get", "/"), ("get", "/upload"),
                            ("get", "/collectors"),
                            ("post", "/upload"), ("get", "/incident/{incident_id}"),
-                           ("post", "/incident/{incident_id}/investigate")}
+                           ("post", "/incident/{incident_id}/investigate"),
+                           ("post", "/incident/{incident_id}/chat")}
     for key, body in routes.items():
         if key != ("get", "/healthz"):
             assert "Depends(require_auth)" in body, key
@@ -265,4 +267,4 @@ def test_route_inventory_is_the_analyst_routes_plus_exactly_one_included_collect
     assert len(includes) == 1 and ast.unparse(includes[0].args[0]) == "collector_router"
     decorated = [d for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                  for d in n.decorator_list]
-    assert len(decorated) == 7                                     # collector health is the sole new analyst route
+    assert len(decorated) == 8                                     # + collector health, + incident chat POST
