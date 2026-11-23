@@ -195,7 +195,13 @@ def _csrf_guard(purpose: str):
         # restart that invalidated a page's previously rendered token.
         explicit_same_origin = bool(origin or referer) and origin_ok
         fetch_same_origin = (fetch_site or "").strip().lower() == "same-origin"
-        if not origin_ok or not (token_ok or explicit_same_origin or fetch_same_origin):
+        # A valid purpose-bound token plus browser Fetch Metadata is sufficient
+        # even when Edge emits an Origin value that cannot be normalized to the
+        # Host header. A cross-site browser submission has neither combination.
+        request_ok = ((origin_ok and (token_ok or explicit_same_origin
+                                     or fetch_same_origin))
+                      or (token_ok and fetch_same_origin))
+        if not request_ok:
             _security_log.warning(
                 "incident_form_rejected origin_ok=%s explicit_origin=%s fetch_site=%s "
                 "token_count=%d token_ok=%s",
@@ -219,7 +225,10 @@ async def require_upload_csrf(request: Request, user: str = Depends(require_auth
     token_ok = len(values) == 1 and csrf.verify(values[0], "upload:0", user)
     explicit_same_origin = bool(origin or referer) and origin_ok
     fetch_same_origin = (fetch_site or "").strip().lower() == "same-origin"
-    if not origin_ok or not (token_ok or explicit_same_origin or fetch_same_origin):
+    request_ok = ((origin_ok and (token_ok or explicit_same_origin
+                                 or fetch_same_origin))
+                  or (token_ok and fetch_same_origin))
+    if not request_ok:
         _security_log.warning(
             "upload_form_rejected origin_ok=%s explicit_origin=%s fetch_site=%s "
             "token_count=%d token_ok=%s",

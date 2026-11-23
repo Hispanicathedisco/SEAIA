@@ -159,6 +159,17 @@ def test_browser_fetch_metadata_recovers_from_a_stale_token(app_world):
     assert response.status_code == 303
 
 
+def test_edge_origin_mismatch_needs_both_a_valid_token_and_same_origin_fetch_metadata(app_world):
+    app_world.script.append(ModelResponse(text=json.dumps({"answer": "ok", "citations": []})))
+    valid = token_from(page(app_world, app_world.a).text)
+    accepted = post(app_world, app_world.a, token=valid,
+                    headers={"origin": "null", "sec-fetch-site": "same-origin"})
+    assert accepted.status_code == 303
+    refused = post(app_world, app_world.a, token="123.invalid",
+                   headers={"origin": "null", "sec-fetch-site": "same-origin"})
+    assert refused.status_code == 403
+
+
 def test_loopback_development_profile_does_not_bypass_csrf(
         app_world, monkeypatch):
     from types import SimpleNamespace

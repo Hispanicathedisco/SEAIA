@@ -351,6 +351,14 @@ def test_upload_requires_csrf_and_malformed_events_are_safe_400s(client):
     assert client.post("/upload", auth=auth,
                        data={"csrf_token": "123.invalid", "payload": '{"events":5}'},
                        headers={"sec-fetch-site": "same-origin"}).status_code == 400
+    assert client.post("/upload", auth=auth,
+                       data={"csrf_token": token, "payload": '{"events":5}'},
+                       headers={"origin": "null",
+                                "sec-fetch-site": "same-origin"}).status_code == 400
+    assert client.post("/upload", auth=auth,
+                       data={"csrf_token": "123.invalid", "payload": "[]"},
+                       headers={"origin": "null",
+                                "sec-fetch-site": "same-origin"}).status_code == 403
     assert client.post("/upload", auth=auth, data={"payload": "[]"},
                        headers={"sec-fetch-site": "cross-site"}).status_code == 403
     for payload in payloads:
