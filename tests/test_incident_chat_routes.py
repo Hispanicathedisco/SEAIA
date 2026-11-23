@@ -159,7 +159,7 @@ def test_browser_fetch_metadata_recovers_from_a_stale_token(app_world):
     assert response.status_code == 303
 
 
-def test_loopback_development_profile_allows_browser_form_without_token(
+def test_loopback_development_profile_does_not_bypass_csrf(
         app_world, monkeypatch):
     from types import SimpleNamespace
     app_world.script.append(ModelResponse(text=json.dumps({"answer": "ok", "citations": []})))
@@ -170,7 +170,7 @@ def test_loopback_development_profile_allows_browser_form_without_token(
         f"/incident/{app_world.a}/chat", data={"message": "What happened?"},
         auth=app_world.auth, headers={"host": "127.0.0.1:8443"},
         follow_redirects=False)
-    assert response.status_code == 303
+    assert response.status_code == 403
 
 
 def test_an_ineligible_or_unknown_incident_is_refused(app_world):

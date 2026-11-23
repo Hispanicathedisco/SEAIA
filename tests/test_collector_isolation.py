@@ -343,6 +343,16 @@ def test_upload_requires_csrf_and_malformed_events_are_safe_400s(client):
     assert client.post("/upload", auth=auth, data={"payload": "[]"}).status_code == 403
     assert client.post("/upload", auth=auth, data={"csrf_token": token, "payload": "[]"},
                        headers={"origin": "https://evil.example"}).status_code == 403
+    # Browser-origin evidence keeps a form usable after an application restart
+    # invalidates the token rendered into an already-open page.
+    assert client.post("/upload", auth=auth,
+                       data={"csrf_token": "123.invalid", "payload": '{"events":5}'},
+                       headers={"origin": "http://testserver"}).status_code == 400
+    assert client.post("/upload", auth=auth,
+                       data={"csrf_token": "123.invalid", "payload": '{"events":5}'},
+                       headers={"sec-fetch-site": "same-origin"}).status_code == 400
+    assert client.post("/upload", auth=auth, data={"payload": "[]"},
+                       headers={"sec-fetch-site": "cross-site"}).status_code == 403
     for payload in payloads:
         response = client.post("/upload", auth=auth,
                                data={"csrf_token": token, "payload": payload})

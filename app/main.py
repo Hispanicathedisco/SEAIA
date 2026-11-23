@@ -181,19 +181,6 @@ def _csrf_guard(purpose: str):
     host; (2) exactly one ``csrf_token`` field, signed for this purpose, THIS incident and
     THIS user, and not expired. Any failure is the same fixed 403; nothing else runs."""
     async def check(incident_id: int, request: Request, user: str = Depends(require_auth)) -> None:
-        # The documented same-VM development profile intentionally serves plain
-        # HTTP on loopback. Some Windows browser configurations strip every
-        # Fetch/Origin signal and have been observed to discard the hidden token
-        # on these navigational form posts. Permit that one non-network-reachable
-        # profile only; test/production, HTTPS and non-loopback deployments always
-        # execute the full CSRF verification below.
-        request_host = (request.url.hostname or "").lower()
-        configured_host = settings.host.strip().lower()
-        if (settings.env.value == "development"
-                and settings.tls_mode.value == "disabled"
-                and configured_host in {"127.0.0.1", "::1", "localhost"}
-                and request_host in {"127.0.0.1", "::1", "localhost"}):
-            return
         origin = request.headers.get("origin")
         referer = request.headers.get("referer")
         fetch_site = request.headers.get("sec-fetch-site")
@@ -223,12 +210,21 @@ require_investigation_csrf = _csrf_guard("investigate")
 
 
 async def require_upload_csrf(request: Request, user: str = Depends(require_auth)) -> None:
-    if not csrf.same_origin(request.headers.get("origin"), request.headers.get("referer"),
-                            request.headers.get("host")):
-        raise HTTPException(403, CSRF_REJECTED_TEXT)
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    fetch_site = request.headers.get("sec-fetch-site")
+    origin_ok = csrf.same_origin(origin, referer, request.headers.get("host"))
     form = await request.form()
     values = form.getlist("csrf_token")
-    if len(values) != 1 or not csrf.verify(values[0], "upload:0", user):
+    token_ok = len(values) == 1 and csrf.verify(values[0], "upload:0", user)
+    explicit_same_origin = bool(origin or referer) and origin_ok
+    fetch_same_origin = (fetch_site or "").strip().lower() == "same-origin"
+    if not origin_ok or not (token_ok or explicit_same_origin or fetch_same_origin):
+        _security_log.warning(
+            "upload_form_rejected origin_ok=%s explicit_origin=%s fetch_site=%s "
+            "token_count=%d token_ok=%s",
+            origin_ok, bool(origin or referer), (fetch_site or "missing")[:16],
+            len(values), token_ok)
         raise HTTPException(403, CSRF_REJECTED_TEXT)
 
 
