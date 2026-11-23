@@ -92,12 +92,22 @@ def add_trigger(name, event):
 def test_result_values_are_a_fixed_closed_set():
     assert {r.value for r in ServiceResult} == {
         "not_found", "completed", "failed_recorded", "unexpected_error",
-        "persistence_failed"}
+        "persistence_failed", "busy"}
 
 
 def test_missing_incident_is_not_found_and_writes_nothing(temp_db):
     assert run_investigation(424242, model="m") is ServiceResult.NOT_FOUND
     assert count("assessments") == 0 and count("investigation_failures") == 0
+
+
+def test_parallel_investigation_for_one_incident_is_refused_before_model_call(inc):
+    client = good_client(inc.ids[0])
+    assert service.inflight.acquire(inc.id)
+    try:
+        assert run_investigation(inc.id, model="m", client=client) is ServiceResult.BUSY
+    finally:
+        service.inflight.release(inc.id)
+    assert client.requests == []
 
 
 def test_successful_investigation_is_completed_and_persisted(inc):

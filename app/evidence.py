@@ -81,8 +81,10 @@ class RenderedPayload:
 # ------------------------------- rendering ---------------------------------
 
 def _dumps(value: Any) -> str:
+    # Keep wrapper-like text inside untrusted values from terminating the
+    # model-facing data block.  ``\\u003c`` remains ordinary valid JSON.
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"),
-                      default=str)
+                      default=str).replace("<", "\\u003c")
 
 
 def _size(text: str) -> int:

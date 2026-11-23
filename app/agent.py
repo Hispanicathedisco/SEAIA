@@ -264,7 +264,7 @@ def investigate(incident: Dict[str, Any],
         initial = render_initial_evidence(initial_events)
         ledger.add_visible(initial.visible_ids)
         incident_data = json.dumps({key: incident.get(key) for key in ("title", "rule", "host", "pid")},
-                                   ensure_ascii=False, separators=(",", ":"))
+                                   ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         user_prompt = (
             f"<incident_data>\n{incident_data}\n</incident_data>\n\n"
             f"<telemetry>\n{initial.text}\n</telemetry>\n\n"

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import inspect
 import itertools
+import json
 import pathlib
 import sqlite3
 import subprocess
@@ -159,6 +160,19 @@ def test_reopened_incident_moves_to_the_top_without_changing_creation_time(temp_
     assert [row["id"] for row in rows] == [first, second]
     assert rows[0]["created_ts"] == "2026-11-10T10:00:00+00:00"
     assert rows[0]["last_triggered_ts"] == "2026-11-10T12:00:00+00:00"
+
+
+def test_incident_evidence_is_bounded_to_the_newest_unique_ids(temp_db):
+    limit = temp_db.MAX_INCIDENT_EVENT_IDS
+    first = temp_db.create_incident_if_new("R3", "H", None, "title", "high",
+                                           list(range(1, limit + 101)))
+    row = temp_db.get_incident(first)
+    assert json.loads(row["event_ids"]) == list(range(101, limit + 101))
+    assert temp_db.create_incident_if_new("R3", "H", None, "duplicate", "high",
+                                          list(range(limit + 50, limit + 151))) is None
+    merged = json.loads(temp_db.get_incident(first)["event_ids"])
+    assert len(merged) == limit and merged[-1] == limit + 150
+    assert merged == sorted(set(merged))
 
 
 def test_tx_variant_never_begins_commits_or_rolls_back(world):

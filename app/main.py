@@ -346,6 +346,7 @@ async def incident_chat_post(incident_id: int, request: Request,
     code = {incident_chat.ChatStatus.ANSWERED: "answered",
             incident_chat.ChatStatus.INVALID_MESSAGE: "invalid_message",
             incident_chat.ChatStatus.TURN_LIMIT: "turn_limit",
+            incident_chat.ChatStatus.BUSY: "busy",
             incident_chat.ChatStatus.NOT_ELIGIBLE: "not_eligible"}.get(result.status, "failed")
     target = f"/incident/{incident_id}?chat={code}"
     if code == "failed" and result.reference:
@@ -365,6 +366,8 @@ def investigate(incident_id: int, user: str = Depends(require_auth),
         raise HTTPException(500, INVESTIGATION_ERROR_TEXT)
     if result is ServiceResult.PERSISTENCE_FAILED:
         raise HTTPException(500, INVESTIGATION_SAVE_ERROR_TEXT)
+    if result is ServiceResult.BUSY:
+        raise HTTPException(409, "Another request for this incident is already running.")
     if result in (ServiceResult.COMPLETED, ServiceResult.FAILED_RECORDED):
         # The incident page then shows either the successful report or the
         # safe failure panel.

@@ -22,6 +22,7 @@ from typing import Any, Optional
 
 from . import agent as agent_module
 from . import db
+from . import inflight
 from .db import PersistenceError
 from .model_client import ModelClient
 
@@ -34,6 +35,7 @@ class ServiceResult(str, Enum):
     FAILED_RECORDED = "failed_recorded"      # typed failure persisted
     UNEXPECTED_ERROR = "unexpected_error"    # marked error_unrecorded (best effort)
     PERSISTENCE_FAILED = "persistence_failed"
+    BUSY = "busy"
 
 
 def _mark_error_unrecorded(incident_id: int) -> None:
@@ -52,28 +54,33 @@ def run_investigation(incident_id: int, *, model: Any = None,
     incident = db.get_incident(incident_id)
     if not incident:
         return ServiceResult.NOT_FOUND
+    if not inflight.acquire(incident_id):
+        return ServiceResult.BUSY
 
     try:
-        events = db.get_events_for_incident(incident_id)
-        outcome = agent_module.investigate(incident, events, client=client)
-    except Exception:  # noqa: BLE001 - unexpected; server-log only
-        logger.error("incident investigation failed unexpectedly for incident %s",
-                     incident_id)
-        _mark_error_unrecorded(incident_id)
-        return ServiceResult.UNEXPECTED_ERROR
+        try:
+            events = db.get_events_for_incident(incident_id)
+            outcome = agent_module.investigate(incident, events, client=client)
+        except Exception:  # noqa: BLE001 - unexpected; server-log only
+            logger.error("incident investigation failed unexpectedly for incident %s",
+                         incident_id)
+            _mark_error_unrecorded(incident_id)
+            return ServiceResult.UNEXPECTED_ERROR
 
-    try:
-        failure = agent_module.apply_outcome(incident_id, outcome, model=model)
-    except PersistenceError:
-        logger.error("could not persist the investigation outcome for incident %s",
-                     incident_id)
-        _mark_error_unrecorded(incident_id)
-        return ServiceResult.PERSISTENCE_FAILED
-    except Exception:  # noqa: BLE001 - unexpected; server-log only
-        logger.error("unexpected error while saving the outcome for incident %s",
-                     incident_id)
-        _mark_error_unrecorded(incident_id)
-        return ServiceResult.UNEXPECTED_ERROR
+        try:
+            failure = agent_module.apply_outcome(incident_id, outcome, model=model)
+        except PersistenceError:
+            logger.error("could not persist the investigation outcome for incident %s",
+                         incident_id)
+            _mark_error_unrecorded(incident_id)
+            return ServiceResult.PERSISTENCE_FAILED
+        except Exception:  # noqa: BLE001 - unexpected; server-log only
+            logger.error("unexpected error while saving the outcome for incident %s",
+                         incident_id)
+            _mark_error_unrecorded(incident_id)
+            return ServiceResult.UNEXPECTED_ERROR
 
-    return (ServiceResult.COMPLETED if failure is None
-            else ServiceResult.FAILED_RECORDED)
+        return (ServiceResult.COMPLETED if failure is None
+                else ServiceResult.FAILED_RECORDED)
+    finally:
+        inflight.release(incident_id)

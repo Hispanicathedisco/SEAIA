@@ -298,7 +298,7 @@ def test_investigation_result_mapping_is_unchanged(app_world, monkeypatch):
     from app.investigation_service import ServiceResult
     expected = {ServiceResult.NOT_FOUND: 404, ServiceResult.UNEXPECTED_ERROR: 500,
                 ServiceResult.PERSISTENCE_FAILED: 500, ServiceResult.FAILED_RECORDED: 303,
-                ServiceResult.COMPLETED: 303}
+                ServiceResult.COMPLETED: 303, ServiceResult.BUSY: 409}
     for result, status in expected.items():
         monkeypatch.setattr(app_world.main, "run_investigation", lambda *a, r=result, **k: r)
         body = f"csrf_token={investigation_token(app_world, app_world.c)}"

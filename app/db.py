@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS assessments (
 BUSY_TIMEOUT_SECONDS = 30
 MAX_DETAILS_JSON_BYTES = 4096          # UTF-8 bytes of the encoded failure details
 MAX_REPORT_JSON_BYTES = 128 * 1024     # UTF-8 bytes of a stored report
+MAX_INCIDENT_EVENT_IDS = 500           # newest evidence retained per incident
 _MODEL_RE = re.compile(r"[A-Za-z0-9._:/-]{1,128}")
 _MIGRATION_NAME_RE = re.compile(r"[0-9]{4}_[a-z0-9_]{1,60}")
 
@@ -639,6 +640,10 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
     # insert are serialized with every competing detector.
     triggered_ts = (created_ts if created_ts is not None
                     else datetime.now(timezone.utc).isoformat())
+    new_ids = list(dict.fromkeys(
+        value for value in event_ids
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+    ))[-MAX_INCIDENT_EVENT_IDS:]
     existing = conn.execute(
         "SELECT id, event_ids FROM incidents WHERE rule = ? AND host = ? AND "
         + ("pid IS NULL" if pid is None else "pid = ?"),
@@ -651,8 +656,9 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
         if not isinstance(old_ids, list):
             old_ids = []
         merged = list(dict.fromkeys(
-            value for value in old_ids + list(event_ids)
+            value for value in old_ids + new_ids
             if isinstance(value, int) and not isinstance(value, bool) and value > 0))
+        merged = merged[-MAX_INCIDENT_EVENT_IDS:]
         conn.execute(
             "UPDATE incidents SET event_ids = ?, status = 'open', last_triggered_ts = ? "
             "WHERE id = ?", (json.dumps(merged), triggered_ts, existing["id"]))
@@ -664,7 +670,7 @@ def create_incident_if_new_tx(conn: sqlite3.Connection, rule: str, host: str, pi
            VALUES (?,?,?,?,?, 'open', ?, ?, ?)
            ON CONFLICT (rule, host, pid) DO NOTHING""",
         (rule, host, pid, title, severity,
-         triggered_ts, json.dumps(event_ids), triggered_ts),
+         triggered_ts, json.dumps(new_ids), triggered_ts),
     )
     return cur.lastrowid if cur.rowcount == 1 else None
 
