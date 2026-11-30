@@ -1,3 +1,32 @@
+# CYBER RANGE DEPLOYMENT — START HERE
+
+## SEAIA is already deployed for class testing
+
+If you are using any computer connected to the authorized Cyber Range network, you do **not** need to install or configure the project locally.
+
+### Open the deployed application
+
+**URL:** [https://192.168.1.237:8443](https://192.168.1.237:8443)
+
+**Username:** `seaia_class`<br>
+**Password:** `Choose-A-New-Class-Password`
+
+The deployment is reachable only from the Cyber Range network.
+
+### First-time browser warning
+
+SEAIA uses HTTPS with a self-signed Cyber Range certificate. Firefox may display a certificate warning. Choose:
+
+1. **Advanced**
+2. **Accept the Risk and Continue**
+3. Sign in using the credentials above.
+
+The application contains prepared demonstration incidents that students may investigate and use to test the incident-scoped AI chat. Testing must remain within the class-authorized scope. Do not perform denial-of-service, destructive testing, persistence, data exfiltration, or attacks against the host infrastructure.
+
+If the hosted deployment is unavailable, contact the SEAIA team. The setup instructions below are provided for authorized local installation and source-code review.
+
+---
+
 # SEAIA: Security Endpoint AI Agent
 
 SEAIA is an AI-assisted endpoint incident investigation tool. It ingests structured Windows telemetry (such as Sysmon or Event Log data), applies deterministic detection rules to identify suspicious behavior, and uses an LLM to investigate and explain the findings. It is read-only: it has no remediation actions.
