@@ -279,9 +279,19 @@ def test_blank_key_and_model_mean_unset():
     assert not s.llm_api_key and s.llm_model is None
 
 
-def test_only_one_key_no_failover_field():
-    assert not any("fallback" in f or "failover" in f or "keys" in f
-                   for f in cfg.Settings.__dataclass_fields__)
+def test_optional_fallback_model_is_parsed_without_another_key():
+    s = load({"SEAIA_ENV": "development", "LLM_MODEL": "primary",
+              "LLM_FALLBACK_MODEL": "fallback"})
+    assert s.llm_model == "primary" and s.llm_fallback_model == "fallback"
+    assert load({"SEAIA_ENV": "development",
+                 "LLM_FALLBACK_MODEL": ""}).llm_fallback_model is None
+
+
+def test_fallback_is_model_only_and_never_adds_another_key():
+    fields = cfg.Settings.__dataclass_fields__
+    assert "llm_fallback_model" in fields
+    assert not any(("fallback" in f and "key" in f) or "keys" in f
+                   for f in fields)
 
 
 # ------------------------------ numeric ranges -----------------------------

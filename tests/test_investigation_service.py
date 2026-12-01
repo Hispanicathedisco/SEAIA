@@ -24,6 +24,7 @@ from app.config import settings
 from app.db import IncidentNotFoundError, PersistenceError
 from app.incident_page import load_incident_page
 from app.investigation_service import ServiceResult, run_investigation
+from app.model_client import ModelAttempt
 from tests.scripted_client import ScriptedClient, respond_text
 
 APP_DIR = Path(agent.__file__).parent
@@ -115,6 +116,20 @@ def test_successful_investigation_is_completed_and_persisted(inc):
     assert result is ServiceResult.COMPLETED
     assert status_of(inc.id) == db.STATUS_INVESTIGATED
     assert count("assessments") == 1 and count("investigation_failures") == 0
+
+
+def test_service_persists_the_actual_fallback_model_and_attempt_audit(inc):
+    client = good_client(inc.ids[0])
+    client.last_successful_model = "fallback"
+    client.attempts = (
+        ModelAttempt("primary", "failure", "provider", 503),
+        ModelAttempt("fallback", "success"),
+    )
+    result = run_investigation(inc.id, model="primary", client=client)
+    assert result is ServiceResult.COMPLETED
+    assert sql("SELECT model FROM assessments") == [("fallback",)]
+    assert sql("SELECT model, outcome FROM model_attempts ORDER BY id") == [
+        ("primary", "failure"), ("fallback", "success")]
 
 
 def test_typed_failure_is_persisted_and_reported_as_failed_recorded(inc):
@@ -341,9 +356,10 @@ def test_route_detail_text_arguments_are_only_fixed_strings_or_fixed_constants()
 
 def test_main_hands_templates_only_the_narrow_view_models():
     tree = _main_tree()
-    for name, keys in (("incident_detail", {"user", "page", "chat", "investigation_csrf"}),
+    for name, keys in (("incident_detail", {"user", "page", "chat", "investigation_csrf",
+                                             "system_health"}),
                        ("index", {"incidents", "summary", "status_filter", "severity_filter",
-                                  "query", "user"})):
+                                  "query", "user", "system_health"})):
         fn = _function(tree, name)
         dicts = [n for n in ast.walk(fn) if isinstance(n, ast.Dict)]
         context_dicts = [item for item in dicts

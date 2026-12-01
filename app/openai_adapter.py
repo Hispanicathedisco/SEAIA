@@ -5,9 +5,9 @@ lazily inside :func:`load_openai_bindings`. Importing this module never imports
 the SDK and never constructs a client. SDK objects never leave this module:
 responses are translated into the SEAIA-owned types in ``model_client.py``.
 
-No provider is claimed to work until it has been tested. There is no retry and
-no failover here: the SDK is created with ``max_retries=0`` so SEAIA owns retry
-policy later. The timeout is a per-request, per-phase httpx timeout, not a hard
+No provider is claimed to work until it has been tested. The SDK is created
+with ``max_retries=0`` so SEAIA owns a narrow, explicit same-provider model
+fallback policy. The timeout is a per-request, per-phase httpx timeout, not a hard
 wall-clock deadline (a total deadline belongs to a later milestone).
 
 Error handling: only the provider request call sits inside the ``try`` block.
@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .config import (MAX_LLM_TIMEOUT_SECONDS, MIN_LLM_TIMEOUT_SECONDS,
                      ConfigError, settings, validate_llm_endpoint)
 from .model_client import (
-    MAX_TOOL_CALLS_PER_RESPONSE, ModelClientError, ModelConfigurationError,
+    MAX_TOOL_CALLS_PER_RESPONSE, ModelAttempt, ModelClientError, ModelConfigurationError,
     ModelAuthenticationError, ModelMessage, ModelProviderError,
     ModelRateLimitError, ModelResponse, ModelResponseError, ModelStateError,
     ModelTimeoutError, OpaqueState, ToolCall, ToolSpec,
@@ -76,11 +76,16 @@ class OpenAICompatibleClient:
     """``ModelClient`` implementation for one OpenAI-compatible endpoint."""
 
     def __init__(self, *, model: str, timeout_seconds: float,
+                 fallback_model: Optional[str] = None,
                  bindings: Optional[SdkBindings] = None,
                  api_key: Optional[str] = None,
                  base_url: Optional[str] = None) -> None:
         if not _nonblank_str(model):
             raise ModelConfigurationError(reason="missing_model")
+        if fallback_model is not None and not _nonblank_str(fallback_model):
+            raise ModelConfigurationError(reason="invalid_fallback_model")
+        if fallback_model == model:
+            raise ModelConfigurationError(reason="duplicate_fallback_model")
         if (isinstance(timeout_seconds, bool)
                 or not isinstance(timeout_seconds, (int, float))
                 or not math.isfinite(timeout_seconds)
@@ -95,6 +100,10 @@ class OpenAICompatibleClient:
             bindings = load_openai_bindings(api_key=api_key,
                                             base_url=base_url)
         self._model = model
+        self._fallback_model = fallback_model
+        self._active_model = model
+        self._last_successful_model: Optional[str] = None
+        self._attempts: List[ModelAttempt] = []
         self._timeout = float(timeout_seconds)
         self._bindings = bindings
         # Per-instance ownership token for OpaqueState replay.
@@ -108,8 +117,16 @@ class OpenAICompatibleClient:
                  temperature: float = 0.0) -> ModelResponse:
         request = self._build_request(messages, tools, json_output,
                                       temperature)
-        raw = self._send(request)
+        raw = self._send_with_fallback(request)
         return self._translate_response(raw)
+
+    @property
+    def last_successful_model(self) -> Optional[str]:
+        return self._last_successful_model
+
+    @property
+    def attempts(self) -> Tuple[ModelAttempt, ...]:
+        return tuple(self._attempts)
 
     # ------------------------------- outbound -------------------------------
 
@@ -121,7 +138,7 @@ class OpenAICompatibleClient:
                 or not 0.0 <= temperature <= 2.0):
             raise ValueError("temperature must be a finite number in [0, 2]")
         request: Dict[str, Any] = {
-            "model": self._model,
+            "model": self._active_model,
             "messages": [self._to_wire(m) for m in messages],
             "temperature": float(temperature),
             "timeout": self._timeout,
@@ -179,6 +196,45 @@ class OpenAICompatibleClient:
         return wire
 
     # ------------------------------ the request -----------------------------
+
+    def _send_with_fallback(self, request: Dict[str, Any]) -> Any:
+        model = request["model"]
+        try:
+            raw = self._send(request)
+        except ModelClientError as error:
+            self._attempts.append(ModelAttempt(
+                model=model, outcome="failure", category=error.category,
+                status_code=error.status_code))
+            if not (model == self._model and self._fallback_model
+                    and self._allows_fallback(error)):
+                raise
+            fallback_request = dict(request)
+            fallback_request["model"] = self._fallback_model
+            try:
+                raw = self._send(fallback_request)
+            except ModelClientError as fallback_error:
+                self._attempts.append(ModelAttempt(
+                    model=self._fallback_model, outcome="failure",
+                    category=fallback_error.category,
+                    status_code=fallback_error.status_code))
+                raise
+            self._active_model = self._fallback_model
+            model = self._fallback_model
+        self._last_successful_model = model
+        self._attempts.append(ModelAttempt(model=model, outcome="success"))
+        return raw
+
+    @staticmethod
+    def _allows_fallback(error: ModelClientError) -> bool:
+        if isinstance(error, ModelTimeoutError):
+            return True
+        if isinstance(error, ModelRateLimitError):
+            return error.status_code == 429
+        if isinstance(error, ModelProviderError):
+            return (error.reason == "connection"
+                    or (error.reason == "http_status"
+                        and error.status_code in {500, 502, 503, 504}))
+        return False
 
     def _send(self, request: Dict[str, Any]) -> Any:
         """The ONLY code inside the SDK-exception translation boundary."""
@@ -297,6 +353,7 @@ def build_default_client() -> OpenAICompatibleClient:
         raise ModelConfigurationError(reason="insecure_endpoint") from None
     return OpenAICompatibleClient(
         model=settings.llm_model,
+        fallback_model=settings.llm_fallback_model,
         timeout_seconds=settings.llm_timeout_seconds,
         api_key=settings.llm_api_key.reveal(),
         base_url=settings.llm_base_url,

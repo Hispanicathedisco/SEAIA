@@ -150,6 +150,7 @@ class IncidentPageView:
 class IndexRowView:
     id: int
     rule: str
+    rule_label: str
     host: str
     pid: Optional[int]
     severity: str
@@ -412,11 +413,18 @@ def load_incident_page(incident_id: int) -> Optional[IncidentPageView]:
 
 
 def build_index_rows(incidents: Iterable[Mapping]) -> Tuple[IndexRowView, ...]:
+    rule_labels = {
+        "R1_encoded_powershell": "Encoded PowerShell",
+        "R2_suspicious_process_outbound": "Suspicious process with outbound connection",
+        "R3_repeated_logon_failures": "Repeated logon failures",
+    }
     rows: List[IndexRowView] = []
     for item in incidents:
+        rule = _text(item.get("rule"))
         rows.append(IndexRowView(
             id=_int_or_none(item.get("id")) or 0,
-            rule=_text(item.get("rule")),
+            rule=rule,
+            rule_label=rule_labels.get(rule, "Detection rule"),
             host=_text(item.get("host")),
             pid=_int_or_none(item.get("pid")),
             severity=_text(item.get("severity"), 64),

@@ -138,6 +138,22 @@ main:focus { outline: none; }
 .page-header { margin-bottom: 1.25rem; }
 .page-lead { color: var(--ink-soft); max-width: 46rem; margin-bottom: 0; }
 
+.system-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem 1rem;
+  margin: 0 0 1rem;
+  padding: .7rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.system-health > span { display: inline-flex; align-items: center; gap: .35rem; }
+.health-updated { color: var(--ink-soft); font-size: .82rem; margin-left: auto; }
+.button-compact { min-height: 2rem; padding: .35rem .65rem; font-size: .82rem; }
+
 .back-link { display: inline-block; margin-bottom: .75rem; font-weight: 600; }
 
 /* ---------- cards and panels ---------- */
@@ -378,6 +394,8 @@ body.investigation-running { overflow: hidden; }
 .cell-nowrap { white-space: nowrap; }
 .cell-rule { min-width: 13rem; max-width: 17rem; }
 .cell-rule span { display: block; overflow-wrap: normal; word-break: normal; }
+.cell-rule .rule-label { font-weight: 700; }
+.cell-rule code { display: block; margin-top: .2rem; color: var(--ink-soft); font-size: .75rem; }
 .cell-host { min-width: 8rem; max-width: 15rem; overflow-wrap: normal; word-break: normal; }
 
 /* ---------- badges ---------- */
@@ -491,6 +509,10 @@ textarea:focus-visible { border-color: var(--primary); }
 /* ---------- AI service ---------- */
 
 .service-card { display: grid; gap: 1.25rem; }
+.model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; margin: 1rem 0; }
+.model-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem 1rem; align-items: start; }
+.model-card h2 { margin-top: .2rem; font-size: 1rem; overflow-wrap: anywhere; }
+.model-card .hint { grid-column: 1 / -1; margin: 0; }
 .service-heading { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
 .eyebrow { margin: 0 0 .15rem; color: var(--ink-soft); font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .detail-list { display: grid; gap: 0; margin: 1rem 0; }
@@ -513,6 +535,7 @@ textarea:focus-visible { border-color: var(--primary); }
   .nav { flex-direction: row; flex-wrap: wrap; }
   .signed-in { margin-top: 0; margin-left: auto; }
   .content { padding-top: 1rem; }
+  .health-updated { margin-left: 0; }
   h1 { font-size: 1.35rem; }
   .metric-grid { grid-template-columns: repeat(2, minmax(8rem, 1fr)); }
 }

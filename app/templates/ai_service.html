@@ -19,13 +19,28 @@
     <div><dt>Last successful request</dt><dd>{{ ai_service.last_success }}</dd></div>
     <div><dt>Last failed request</dt><dd>{{ ai_service.last_failure }}</dd></div>
     <div><dt>Latest failure category</dt><dd><code>{{ ai_service.failure_category }}</code></dd></div>
+    <div><dt>Last model used</dt><dd><code>{{ ai_service.last_used_model }}</code></dd></div>
+    <div><dt>Fallback used</dt><dd>{{ ai_service.fallback_used }}</dd></div>
   </dl>
   <p class="service-note">{{ ai_service.availability_note }}</p>
 </section>
 
+{% if ai_service.models %}
+<section class="model-grid" aria-label="Configured model status">
+{% for model in ai_service.models %}
+  <article class="card model-card">
+    <div><span class="eyebrow">{{ model.role }} model</span><h2><code>{{ model.model }}</code></h2></div>
+    <span class="badge {{ model.state_class }}"><span class="status-dot" aria-hidden="true"></span>{{ model.state }}</span>
+    <p class="hint">Last attempt: {{ model.last_attempt }}</p>
+  </article>
+{% endfor %}
+</section>
+{% endif %}
+
 <section class="card" aria-labelledby="resilience-heading">
   <h2 id="resilience-heading">Resilience policy</h2>
-  <p>SEAIA currently uses one explicitly configured provider and model. Automatic cross-provider fallback is not enabled, so incident evidence is never silently sent to an additional external service.</p>
+  <p>SEAIA may retry a configured fallback model on the same provider after a timeout, connection failure, HTTP 429, or HTTP 500/502/503/504. Authentication, request, safety, and response-validation failures do not trigger fallback.</p>
+  <p>Automatic cross-provider fallback is not enabled, so incident evidence is never silently sent to an additional external service.</p>
   <p class="hint">Previous validated reports remain available when the model service is degraded or unavailable.</p>
 </section>
 {% endblock %}

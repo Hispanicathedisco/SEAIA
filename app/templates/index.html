@@ -50,7 +50,7 @@
         {% for i in incidents %}
         <tr>
           <td class="cell-nowrap"><a href="/incident/{{ i.id }}">{{ i.id }}</a></td>
-          <td class="cell-rule"><span>{{ i.rule }}</span></td>
+          <td class="cell-rule"><span class="rule-label">{{ i.rule_label }}</span><code title="Rule identifier">{{ i.rule }}</code></td>
           <td class="cell-host">{{ i.host }}</td>
           <td class="cell-nowrap">{{ i.pid if i.pid is not none else '—' }}</td>
           <td class="cell-nowrap"><span class="badge {{ i.severity_class }}">{{ i.severity }}</span></td>

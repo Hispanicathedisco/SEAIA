@@ -40,6 +40,7 @@ from .incident_page import build_index_rows, load_incident_page
 from .investigation_service import ServiceResult, run_investigation
 from .models import TelemetryEvent
 from .service_health import load_ai_service_health
+from .system_health import load_system_health
 from .telemetry import api as collector_api
 from .telemetry import detection_ledger
 from .telemetry.health_page import load_collectors_health
@@ -273,14 +274,16 @@ def index(request: Request, user: str = Depends(require_auth)):
         request, "index.html", {"incidents": incidents, "summary": summary,
                                 "status_filter": status_filter,
                                 "severity_filter": severity_filter,
-                                "query": query, "user": user}
+                                "query": query, "user": user,
+                                "system_health": load_system_health(refresh_path="/")}
     )
 
 
 @app.get("/upload", response_class=HTMLResponse)
 def upload_form(request: Request, user: str = Depends(require_auth)):
     return templates.TemplateResponse(
-        request, "upload.html", {"user": user, "csrf_token": csrf.issue("upload:0", user)}
+        request, "upload.html", {"user": user, "csrf_token": csrf.issue("upload:0", user),
+                                 "system_health": load_system_health(refresh_path="/upload")}
     )
 
 
@@ -294,14 +297,20 @@ def collectors_page(request: Request, user: str = Depends(require_auth)):
         "offline": sum(item.health == "offline" for item in collectors),
     }
     return templates.TemplateResponse(
-        request, "collectors.html", {"collectors": collectors, "summary": summary, "user": user}
+        request, "collectors.html", {"collectors": collectors, "summary": summary,
+                                     "user": user,
+                                     "system_health": load_system_health(
+                                         refresh_path="/collectors", collectors=collectors)}
     )
 
 
 @app.get("/ai-service", response_class=HTMLResponse)
 def ai_service_page(request: Request, user: str = Depends(require_auth)):
+    ai_service = load_ai_service_health()
     return templates.TemplateResponse(
-        request, "ai_service.html", {"ai_service": load_ai_service_health(), "user": user}
+        request, "ai_service.html", {"ai_service": ai_service, "user": user,
+                                     "system_health": load_system_health(
+                                         refresh_path="/ai-service", ai_service=ai_service)}
     )
 
 
@@ -370,7 +379,9 @@ def incident_detail(incident_id: int, request: Request,
     return templates.TemplateResponse(
         request, "incident.html",
         {"user": user, "page": page, "chat": chat_view,
-         "investigation_csrf": csrf.issue(f"investigate:{incident_id}", user)})
+         "investigation_csrf": csrf.issue(f"investigate:{incident_id}", user),
+         "system_health": load_system_health(
+             refresh_path=f"/incident/{incident_id}")})
 
 
 @app.post("/incident/{incident_id}/chat")

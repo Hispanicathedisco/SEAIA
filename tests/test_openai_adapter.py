@@ -16,7 +16,7 @@ import pytest
 import app.openai_adapter as adapter
 from app.config import Secret
 from app.model_client import (
-    ModelAuthenticationError, ModelConfigurationError, ModelMessage,
+    ModelAuthenticationError, ModelClientError, ModelConfigurationError, ModelMessage,
     ModelProviderError, ModelRateLimitError, ModelResponse,
     ModelResponseError, ModelStateError, ModelTimeoutError, OpaqueState,
     ToolSpec,
@@ -281,6 +281,82 @@ def test_build_default_client_rejects_insecure_endpoint(monkeypatch, env, url, a
         adapter.build_default_client()
     assert info.value.reason == "insecure_endpoint"
     assert info.value.__cause__ is None
+
+
+# ---------------------- same-provider model fallback ----------------------
+
+@pytest.mark.parametrize("failure", [
+    StubTimeoutError("timeout"),
+    StubConnectionError("connection"),
+    StubRateLimitError(429),
+    StubStatusError(500), StubStatusError(502),
+    StubStatusError(503), StubStatusError(504),
+])
+def test_retryable_provider_failures_use_the_configured_fallback(failure):
+    bindings, completions = make_bindings([failure, raw_response(content="ok")])
+    client = OpenAICompatibleClient(
+        model="primary", fallback_model="fallback", timeout_seconds=30,
+        bindings=bindings)
+
+    assert client.generate(USER_HI).text == "ok"
+    assert [call["model"] for call in completions.calls] == ["primary", "fallback"]
+    assert client.last_successful_model == "fallback"
+    assert [(item.model, item.outcome) for item in client.attempts] == [
+        ("primary", "failure"), ("fallback", "success")]
+
+
+@pytest.mark.parametrize("failure", [
+    StubAuthError(401), StubPermissionError(403), StubStatusError(400),
+    StubStatusError(404), StubStatusError(409), StubStatusError(501),
+    StubRateLimitError(400), ValueError("unexpected"),
+])
+def test_nonqualifying_failures_never_use_the_fallback(failure):
+    bindings, completions = make_bindings([failure, raw_response(content="unused")])
+    client = OpenAICompatibleClient(
+        model="primary", fallback_model="fallback", timeout_seconds=30,
+        bindings=bindings)
+
+    with pytest.raises(ModelClientError):
+        client.generate(USER_HI)
+    assert [call["model"] for call in completions.calls] == ["primary"]
+    assert client.last_successful_model is None
+
+
+def test_successful_fallback_is_sticky_for_the_rest_of_the_investigation():
+    bindings, completions = make_bindings([
+        StubStatusError(503), raw_response(content="first"),
+        raw_response(content="second")])
+    client = OpenAICompatibleClient(
+        model="primary", fallback_model="fallback", timeout_seconds=30,
+        bindings=bindings)
+
+    assert client.generate(USER_HI).text == "first"
+    assert client.generate(USER_HI).text == "second"
+    assert [call["model"] for call in completions.calls] == [
+        "primary", "fallback", "fallback"]
+
+
+def test_invalid_provider_response_does_not_trigger_fallback():
+    bindings, completions = make_bindings([
+        raw_response(content="x", calls_attr=object()),
+        raw_response(content="unused")])
+    client = OpenAICompatibleClient(
+        model="primary", fallback_model="fallback", timeout_seconds=30,
+        bindings=bindings)
+
+    with pytest.raises(ModelResponseError):
+        client.generate(USER_HI)
+    assert [call["model"] for call in completions.calls] == ["primary"]
+
+
+def test_fallback_model_must_be_distinct_and_nonblank():
+    bindings, _ = make_bindings([])
+    with pytest.raises(ModelConfigurationError):
+        OpenAICompatibleClient(model="same", fallback_model="same",
+                               timeout_seconds=30, bindings=bindings)
+    with pytest.raises(ModelConfigurationError):
+        OpenAICompatibleClient(model="primary", fallback_model=" ",
+                               timeout_seconds=30, bindings=bindings)
 
 
 # ------------------------- inbound response translation -------------------

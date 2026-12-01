@@ -20,7 +20,7 @@ from app.db import (FailureRecordResult, IncidentNotFoundError, PersistenceConfl
                     PersistenceError, StoredFailureCorruptError,
                     latest_failure, record_investigation_failure,
                     record_investigation_success)
-from app.model_client import ModelResponse, OpaqueState
+from app.model_client import ModelAttempt, ModelResponse, OpaqueState
 from app.models import InvestigationReport
 from app.report_validation import (FailureCategory, FailureDetail,
                                    InvestigationFailure, InvestigationSuccess,
@@ -97,6 +97,30 @@ def test_success_stores_only_the_json_mode_report_and_marks_investigated(inc):
     assert stored["timeline"][0]["ts"] == "2026-11-10T14:02:11Z"      # not str(datetime)
     assert "NaN" not in rows[0][2]
     assert inc.db.latest_assessment(inc.a)["report"] == stored
+
+
+def test_success_atomically_records_sanitized_primary_and_fallback_attempts(inc):
+    attempts = (
+        ModelAttempt("primary", "failure", "provider", 503),
+        ModelAttempt("fallback", "success"),
+    )
+    record_investigation_success(
+        inc.a, success_outcome(), model="fallback", attempts=attempts)
+    assert sql("SELECT model, outcome, category, status_code FROM model_attempts ORDER BY id") == [
+        ("primary", "failure", "provider", 503),
+        ("fallback", "success", None, None),
+    ]
+    assert sql("SELECT model FROM assessments") == [("fallback",)]
+
+
+def test_attempt_insert_failure_rolls_back_success_and_status(inc):
+    add_trigger("fail_model_attempt", "INSERT ON model_attempts")
+    with pytest.raises(PersistenceError):
+        record_investigation_success(
+            inc.a, success_outcome(), model="fallback",
+            attempts=(ModelAttempt("fallback", "success"),))
+    assert status_of(inc.a) == "open"
+    assert count("assessments") == 0 and count("model_attempts") == 0
 
 
 def test_success_does_not_touch_other_incidents_or_failure_storage(inc):

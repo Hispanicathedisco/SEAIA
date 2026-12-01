@@ -119,6 +119,7 @@ Running Uvicorn directly (`uvicorn app.main:app`) does **not** load `.env`. For 
 | `SEAIA_TLS_MODE`, `SEAIA_SSL_CERT`, `SEAIA_SSL_KEY` | TLS | see below |
 | `LLM_API_KEY` | provider key | at most 512 chars, no control characters; blank means unset |
 | `LLM_MODEL` | model name | 1 to 128 of `A-Z a-z 0-9 . _ : / -`; blank means unset; no default |
+| `LLM_FALLBACK_MODEL` | optional same-provider fallback model | same validation as `LLM_MODEL`; blank means disabled |
 | `LLM_BASE_URL` | provider endpoint | http(s) URL, at most 2,048 chars, no credentials, query or fragment |
 | `LLM_TIMEOUT_SECONDS` | per-request timeout | decimal 1 to 300 |
 | `SEAIA_ALLOW_LOCAL_LLM_HTTP` | allow http to a loopback model | `true` or `false` |
@@ -131,7 +132,7 @@ Production requires an HTTPS `LLM_BASE_URL`. In development and test, plain HTTP
 
 ### Migrating from `GEMINI_*`
 
-The provider-neutral names are `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` and `LLM_TIMEOUT_SECONDS`. In development and test, legacy `GEMINI_API_KEY`, `GEMINI_BASE_URL` and `GEMINI_MODEL` still work when the neutral name is unset, with a deprecation warning that names variables only. If both are set, equal values use the neutral one with a warning and different values are rejected. In production, any `GEMINI_*` provider variable is rejected. There is no failover and only one key.
+The provider-neutral names are `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_FALLBACK_MODEL` and `LLM_TIMEOUT_SECONDS`. In development and test, legacy `GEMINI_API_KEY`, `GEMINI_BASE_URL` and `GEMINI_MODEL` still work when the neutral name is unset, with a deprecation warning that names variables only. If both are set, equal values use the neutral one with a warning and different values are rejected. In production, any `GEMINI_*` provider variable is rejected. SEAIA always uses one endpoint and one key. When a fallback model is configured, it is attempted only after a timeout, connection failure, HTTP 429, or HTTP 500/502/503/504; other failures do not trigger fallback. Every model attempt is stored as sanitized audit metadata without prompts or responses.
 
 ### TLS modes (`SEAIA_TLS_MODE`: `direct`, `proxy`, `disabled`)
 

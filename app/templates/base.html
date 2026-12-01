@@ -26,6 +26,16 @@
       <p class="signed-in">Signed in as <strong>{{ user }}</strong></p>
     </aside>
     <main id="main" class="content" tabindex="-1">
+      {% if system_health is defined %}
+      <section class="system-health" aria-label="System health">
+        <span><strong>Web</strong> <span class="badge health-ok"><span class="status-dot" aria-hidden="true"></span>{{ system_health.web }}</span></span>
+        <span><strong>Database</strong> <span class="badge {{ system_health.database_class }}"><span class="status-dot" aria-hidden="true"></span>{{ system_health.database }}</span></span>
+        <span><strong>Collectors</strong> <span class="badge {{ system_health.collectors_class }}">{{ system_health.collectors }}</span></span>
+        <span><strong>AI</strong> <span class="badge {{ system_health.ai_class }}"><span class="status-dot" aria-hidden="true"></span>{{ system_health.ai }}</span></span>
+        <span class="health-updated">Updated {{ system_health.updated }}</span>
+        <a class="button button-secondary button-compact" href="{{ system_health.refresh_path }}">Refresh status</a>
+      </section>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

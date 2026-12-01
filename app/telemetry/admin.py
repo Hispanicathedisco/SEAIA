@@ -433,6 +433,8 @@ _REQUIRED_OBJECTS = {
         + _objects("index", chat_schema.INDEX_NAMES)
         + _objects("trigger", chat_schema.TRIGGER_NAMES)),
     "0007_incident_last_triggered": (("index", "ix_incidents_last_triggered"),),
+    "0008_model_attempts": (("table", "model_attempts"),
+                            ("index", "ix_model_attempts_incident_latest")),
 }
 
 

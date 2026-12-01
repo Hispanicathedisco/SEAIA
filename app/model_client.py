@@ -47,6 +47,7 @@ MAX_OPAQUE_STATE_BYTES = 64 * 1024        # compact serialized UTF-8 bytes
 MAX_SPEC_PARAMETER_BYTES = 8 * 1024       # compact serialized UTF-8 bytes
 MAX_TOOL_CALLS_PER_RESPONSE = 32
 MAX_JSON_DEPTH = 16
+MAX_MODEL_CHARS = 128
 
 # ------------------------------- exceptions -------------------------------
 
@@ -132,6 +133,34 @@ class ModelStateError(ModelClientError):
     """Opaque state was foreign, inconsistent, or otherwise unusable."""
     category = "state"
     retryable = False
+
+
+@dataclass(frozen=True)
+class ModelAttempt:
+    """Sanitized audit metadata for one outbound model request.
+
+    It contains no prompt, response, provider message, tool arguments, or
+    credentials and is therefore safe to persist with an investigation.
+    """
+    model: str
+    outcome: Literal["success", "failure"]
+    category: Optional[str] = None
+    status_code: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        _check_str("model_attempt.model", self.model,
+                   max_chars=MAX_MODEL_CHARS, nonblank=True)
+        if self.outcome not in ("success", "failure"):
+            raise ValueError("model_attempt.outcome is invalid")
+        if self.category is not None and not _REASON_RE.fullmatch(self.category):
+            raise ValueError("model_attempt.category is invalid")
+        if self.outcome == "success" and self.category is not None:
+            raise ValueError("successful model attempts cannot have a category")
+        if self.status_code is not None and not (
+                isinstance(self.status_code, int)
+                and not isinstance(self.status_code, bool)
+                and 100 <= self.status_code <= 599):
+            raise ValueError("model_attempt.status_code is invalid")
 
 
 # ------------------------------ validation --------------------------------

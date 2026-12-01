@@ -60,6 +60,9 @@ def run_investigation(incident_id: int, *, model: Any = None,
     try:
         try:
             events = db.get_events_for_incident(incident_id)
+            if client is None:
+                from .openai_adapter import build_default_client
+                client = build_default_client()
             outcome = agent_module.investigate(incident, events, client=client)
         except Exception:  # noqa: BLE001 - unexpected; server-log only
             logger.error("incident investigation failed unexpectedly for incident %s",
@@ -68,7 +71,10 @@ def run_investigation(incident_id: int, *, model: Any = None,
             return ServiceResult.UNEXPECTED_ERROR
 
         try:
-            failure = agent_module.apply_outcome(incident_id, outcome, model=model)
+            actual_model = getattr(client, "last_successful_model", None) or model
+            attempts = getattr(client, "attempts", ())
+            failure = agent_module.apply_outcome(
+                incident_id, outcome, model=actual_model, attempts=attempts)
         except PersistenceError:
             logger.error("could not persist the investigation outcome for incident %s",
                          incident_id)

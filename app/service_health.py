@@ -3,11 +3,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Tuple
 from urllib.parse import urlsplit
 
 from . import db
 from .config import settings
+
+
+@dataclass(frozen=True, slots=True)
+class ModelServiceView:
+    role: str
+    model: str
+    state: str
+    state_class: str
+    last_attempt: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +29,9 @@ class AIServiceHealthView:
     last_failure: str
     failure_category: str
     availability_note: str
+    models: Tuple[ModelServiceView, ...]
+    last_used_model: str
+    fallback_used: str
 
 
 def _parse_time(value: object) -> Optional[datetime]:
@@ -57,6 +69,10 @@ def load_ai_service_health() -> AIServiceHealthView:
             "SELECT category, retryable, model, created_ts "
             "FROM investigation_failures ORDER BY id DESC LIMIT 1"
         ).fetchone()
+        attempt_rows = conn.execute(
+            "SELECT model, outcome, category, status_code, created_ts "
+            "FROM model_attempts ORDER BY id DESC LIMIT 100"
+        ).fetchall()
 
     configured = bool(settings.llm_api_key) and bool(settings.llm_model)
     success_ts = _parse_time(success["ts"]) if success else None
@@ -79,6 +95,23 @@ def load_ai_service_health() -> AIServiceHealthView:
         note = "The most recent request failed and requires a configuration or service change."
 
     category = str(failure["category"]) if failure else "None"
+    model_views = []
+    for role, model in (("Primary", settings.llm_model),
+                        ("Fallback", settings.llm_fallback_model)):
+        if not model:
+            continue
+        latest = next((row for row in attempt_rows if row["model"] == model), None)
+        if latest is None:
+            model_state, model_class = "Not tested", "health-unknown"
+        elif latest["outcome"] == "success":
+            model_state, model_class = "Available", "health-ok"
+        else:
+            model_state, model_class = "Degraded", "health-warning"
+        model_views.append(ModelServiceView(
+            role=role, model=model, state=model_state,
+            state_class=model_class,
+            last_attempt=_display_time(latest["created_ts"] if latest else None)))
+    last_used = str(success["model"]) if success and success["model"] else "None"
     return AIServiceHealthView(
         provider=_provider_label(),
         model=settings.llm_model or "Not configured",
@@ -88,4 +121,8 @@ def load_ai_service_health() -> AIServiceHealthView:
         last_failure=_display_time(failure["created_ts"] if failure else None),
         failure_category=category,
         availability_note=note,
+        models=tuple(model_views),
+        last_used_model=last_used,
+        fallback_used=("Yes" if settings.llm_fallback_model
+                       and last_used == settings.llm_fallback_model else "No"),
     )

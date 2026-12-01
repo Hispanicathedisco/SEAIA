@@ -22,6 +22,7 @@ EXPECTED_MIGRATIONS = (
     (5, "0005_ingest_ledgers"),
     (6, "0006_incident_chat"),
     (7, "0007_incident_last_triggered"),
+    (8, "0008_model_attempts"),
 )
 LATEST_VERSION = len(EXPECTED_MIGRATIONS)
 NEXT_VERSION = len(MIGRATIONS) + 1          # version for test-only extra migrations
@@ -39,7 +40,8 @@ EXPECTED_TABLES = {"telemetry", "incidents", "tool_calls", "assessments",
                    "collectors", "collector_enrollments", "collector_audit",
                    "ingest_batches", "ingest_rejections", "collector_status",
                    "collector_channel_state", "coverage_anomalies",
-                   "chat_conversations", "chat_messages", "chat_tool_calls", "chat_failures"}
+                   "chat_conversations", "chat_messages", "chat_tool_calls", "chat_failures",
+                   "model_attempts"}
 
 
 def new_path(tmp_path, name="seaia_test.db"):
@@ -142,6 +144,23 @@ def test_failure_table_has_the_approved_shape(tmp_path, point_at):
         "details_json": ("TEXT", 1), "model": ("TEXT", 0),
         "created_ts": ("TEXT", 1)}
     assert "ix_if_incident_latest" in indexes
+
+
+def test_model_attempt_table_contains_only_sanitized_audit_fields(tmp_path, point_at):
+    path = point_at(new_path(tmp_path))
+    init_db()
+    conn = sqlite3.connect(str(path))
+    columns = {row[1]: (row[2], row[3]) for row in conn.execute(
+        "PRAGMA table_info(model_attempts)")}
+    indexes = {row[1] for row in conn.execute("PRAGMA index_list(model_attempts)")}
+    conn.close()
+    assert columns == {
+        "id": ("INTEGER", 0), "incident_id": ("INTEGER", 1),
+        "model": ("TEXT", 1), "outcome": ("TEXT", 1),
+        "category": ("TEXT", 0), "status_code": ("INTEGER", 0),
+        "created_ts": ("TEXT", 1),
+    }
+    assert "ix_model_attempts_incident_latest" in indexes
 
 
 def test_baseline_script_splits_into_exactly_the_original_statements():

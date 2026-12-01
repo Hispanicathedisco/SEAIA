@@ -7,6 +7,7 @@ Tables:
   assessments            — validated agent reports ONLY (never failures)
   schema_migrations      — applied migration versions
   investigation_failures — sanitized typed failures (append-only history)
+  model_attempts         — sanitized model request/fallback audit metadata
 
 Schema changes are versioned migrations (see MIGRATIONS), each applied inside
 BEGIN IMMEDIATE and rolled back entirely on failure. Migrations are additive:
@@ -30,6 +31,7 @@ from .config import settings
 from .telemetry import migrations as telemetry_migrations
 from .report_validation import (FailureCategory, FailureDetail,
                                 InvestigationFailure, InvestigationSuccess)
+from .model_client import ModelAttempt
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS telemetry (
@@ -396,6 +398,24 @@ def _apply_incident_last_triggered(conn: sqlite3.Connection) -> None:
         "ON incidents(last_triggered_ts DESC, id DESC)")
 
 
+def _apply_model_attempts(conn: sqlite3.Connection) -> None:
+    """Add a prompt-free audit trail for primary and fallback model requests."""
+    conn.execute("""CREATE TABLE model_attempts (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        incident_id INTEGER NOT NULL,
+        model       TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 128),
+        outcome     TEXT NOT NULL CHECK (outcome IN ('success', 'failure')),
+        category    TEXT CHECK (category IS NULL OR length(category) BETWEEN 1 AND 64),
+        status_code INTEGER CHECK (status_code IS NULL OR status_code BETWEEN 100 AND 599),
+        created_ts  TEXT NOT NULL
+            CHECK (length(created_ts) BETWEEN 20 AND 40
+                   AND created_ts GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*')
+    )""")
+    conn.execute(
+        "CREATE INDEX ix_model_attempts_incident_latest "
+        "ON model_attempts(incident_id, id DESC)")
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -411,6 +431,7 @@ MIGRATIONS: Tuple[Migration, ...] = (
     Migration(5, telemetry_migrations.MIGRATION_0005, _apply_ingest_ledgers),
     Migration(6, chat_schema.MIGRATION_NAME, _apply_incident_chat),
     Migration(7, "0007_incident_last_triggered", _apply_incident_last_triggered),
+    Migration(8, "0008_model_attempts", _apply_model_attempts),
 )
 
 
@@ -831,8 +852,22 @@ def _encode_details(details: Tuple[FailureDetail, ...]) -> str:
     return text
 
 
+def _insert_model_attempts(conn: sqlite3.Connection, incident_id: int,
+                           attempts: Iterable[ModelAttempt], now: str) -> None:
+    for attempt in attempts:
+        if not isinstance(attempt, ModelAttempt):
+            raise TypeError("attempts must contain only ModelAttempt instances")
+        conn.execute(
+            "INSERT INTO model_attempts "
+            "(incident_id, model, outcome, category, status_code, created_ts) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (incident_id, attempt.model, attempt.outcome, attempt.category,
+             attempt.status_code, now))
+
+
 def record_investigation_success(incident_id: int, outcome: InvestigationSuccess,
-                                 *, model: Any = None) -> None:
+                                 *, model: Any = None,
+                                 attempts: Iterable[ModelAttempt] = ()) -> None:
     """Atomically mark the incident ``investigated`` and store the report.
 
     Only ``report.model_dump(mode="json")`` is stored. If either statement
@@ -853,10 +888,12 @@ def record_investigation_success(incident_id: int, outcome: InvestigationSuccess
             "INSERT INTO assessments (incident_id, model, report_json, ts) "
             "VALUES (?, ?, ?, ?)",
             (incident_id, _model_for_assessment(model), report_json, now))
+        _insert_model_attempts(conn, incident_id, attempts, now)
 
 
 def record_investigation_failure(incident_id: int, outcome: InvestigationFailure,
-                                 *, model: Any = None) -> FailureRecordResult:
+                                 *, model: Any = None,
+                                 attempts: Iterable[ModelAttempt] = ()) -> FailureRecordResult:
     """Atomically store one sanitized failure row and mark the incident ``error``.
 
     Only the fixed fields of ``InvestigationFailure`` are stored. A repeat of an
@@ -902,6 +939,7 @@ def record_investigation_failure(incident_id: int, outcome: InvestigationFailure
         if cursor.rowcount != 1:
             raise IncidentNotFoundError(
                 "persistence failed: record_failure (incident_not_found)")
+        _insert_model_attempts(conn, incident_id, attempts, now)
     return FailureRecordResult.RECORDED
 
 

@@ -62,7 +62,8 @@ ENV_NAMES = (
     "SEAIA_MAX_BODY_BYTES", "SEAIA_MAX_TOOL_CALLS", "SEAIA_RATE_LIMIT_PER_MINUTE",
     "SEAIA_HOST", "SEAIA_PORT", "SEAIA_SSL_CERT", "SEAIA_SSL_KEY",
     "SEAIA_TLS_MODE", "SEAIA_ALLOW_LOCAL_LLM_HTTP",
-    "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "LLM_TIMEOUT_SECONDS",
+    "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "LLM_FALLBACK_MODEL",
+    "LLM_TIMEOUT_SECONDS",
     # Live Windows telemetry (PM1, design 6.8). No legacy aliases exist for these.
     "SEAIA_COLLECTOR_API", "SEAIA_COLLECTOR_MAX_BATCH_BYTES",
     "SEAIA_COLLECTOR_MAX_BATCH_EVENTS", "SEAIA_COLLECTOR_RATE_PER_MINUTE",
@@ -462,6 +463,7 @@ class Settings:
     llm_api_key: Secret
     llm_base_url: str
     llm_model: Optional[str]
+    llm_fallback_model: Optional[str]
     llm_timeout_seconds: float
     allow_local_llm_http: bool
     deprecations: Tuple[str, ...] = ()
@@ -485,6 +487,7 @@ class Settings:
             f"rate_limit_per_minute={self.rate_limit_per_minute}, "
             f"collector_api={self.collector_api.value}, "
             f"llm_base_url={self.llm_base_url}, llm_model={self.llm_model or '<unset>'}, "
+            f"llm_fallback_model={self.llm_fallback_model or '<unset>'}, "
             f"llm_timeout_seconds={self.llm_timeout_seconds:g}, "
             f"seaia_user={'<explicit>' if self.seaia_user_explicit else '<default>'}, "
             f"seaia_pass={'<explicit>' if self.seaia_pass_explicit else '<default>'}, "
@@ -507,6 +510,7 @@ def load_settings(environ: Mapping[str, str]) -> Settings:
     model = _resolve_provider_value(
         environ, env, "LLM_MODEL", "GEMINI_MODEL", blank_is_unset=True,
         secret=False, deprecations=deprecations)
+    fallback_model = environ.get("LLM_FALLBACK_MODEL")
     for message in deprecations:
         logger.warning(message)                     # names only, never values
 
@@ -540,6 +544,8 @@ def load_settings(environ: Mapping[str, str]) -> Settings:
         llm_base_url=parse_llm_base_url(
             DEFAULT_LLM_BASE_URL if base_url is None else base_url),
         llm_model=_check_model(model) if model is not None else None,
+        llm_fallback_model=(_check_model(fallback_model)
+                            if fallback_model not in (None, "") else None),
         llm_timeout_seconds=parse_timeout_seconds(environ.get("LLM_TIMEOUT_SECONDS")),
         allow_local_llm_http=_parse_bool(environ, "SEAIA_ALLOW_LOCAL_LLM_HTTP", False),
         deprecations=tuple(deprecations),

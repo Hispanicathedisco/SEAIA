@@ -328,7 +328,7 @@ def investigate(incident: Dict[str, Any],
 
 
 def apply_outcome(incident_id: int, outcome: InvestigationOutcome, *,
-                  model: str) -> Optional[InvestigationFailure]:
+                  model: str, attempts=()) -> Optional[InvestigationFailure]:
     """Persist a typed outcome atomically; return the failure (if any).
 
     Success: one transaction stores ONLY ``report.model_dump(mode="json")`` in
@@ -340,9 +340,11 @@ def apply_outcome(incident_id: int, outcome: InvestigationOutcome, *,
     nothing half-committed. Only typed outcomes are accepted.
     """
     if isinstance(outcome, InvestigationSuccess):
-        record_investigation_success(incident_id, outcome, model=model)
+        record_investigation_success(incident_id, outcome, model=model,
+                                     attempts=attempts)
         return None
     if isinstance(outcome, InvestigationFailure):
-        record_investigation_failure(incident_id, outcome, model=model)
+        record_investigation_failure(incident_id, outcome, model=model,
+                                     attempts=attempts)
         return outcome
     raise TypeError("unexpected investigation outcome type")
