@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block nav_ai %} aria-current="page"{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>AI service</h1>
+  <p class="page-lead">Operational status derived from real SEAIA investigation attempts. No background model requests are made, so this page does not consume API quota.</p>
+</header>
+
+<section class="card service-card" aria-labelledby="ai-service-heading">
+  <div class="service-heading">
+    <div>
+      <p class="eyebrow">Investigation provider</p>
+      <h2 id="ai-service-heading">{{ ai_service.provider }}</h2>
+    </div>
+    <span class="badge {{ ai_service.state_class }}"><span class="status-dot" aria-hidden="true"></span>{{ ai_service.state }}</span>
+  </div>
+  <dl class="detail-list">
+    <div><dt>Configured model</dt><dd><code>{{ ai_service.model }}</code></dd></div>
+    <div><dt>Last successful request</dt><dd>{{ ai_service.last_success }}</dd></div>
+    <div><dt>Last failed request</dt><dd>{{ ai_service.last_failure }}</dd></div>
+    <div><dt>Latest failure category</dt><dd><code>{{ ai_service.failure_category }}</code></dd></div>
+  </dl>
+  <p class="service-note">{{ ai_service.availability_note }}</p>
+</section>
+
+<section class="card" aria-labelledby="resilience-heading">
+  <h2 id="resilience-heading">Resilience policy</h2>
+  <p>SEAIA currently uses one explicitly configured provider and model. Automatic cross-provider fallback is not enabled, so incident evidence is never silently sent to an additional external service.</p>
+  <p class="hint">Previous validated reports remain available when the model service is degraded or unavailable.</p>
+</section>
+{% endblock %}

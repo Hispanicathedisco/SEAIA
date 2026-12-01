@@ -20,6 +20,7 @@
       <nav class="nav" aria-label="Primary">
         <a class="nav-link" href="/"{% block nav_incidents %}{% endblock %}>Incidents</a>
         <a class="nav-link" href="/collectors"{% block nav_collectors %}{% endblock %}>Collectors</a>
+        <a class="nav-link" href="/ai-service"{% block nav_ai %}{% endblock %}>AI service</a>
         <a class="nav-link" href="/upload"{% block nav_upload %}{% endblock %}>Upload Telemetry</a>
       </nav>
       <p class="signed-in">Signed in as <strong>{{ user }}</strong></p>

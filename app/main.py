@@ -39,6 +39,7 @@ from .detection import detect
 from .incident_page import build_index_rows, load_incident_page
 from .investigation_service import ServiceResult, run_investigation
 from .models import TelemetryEvent
+from .service_health import load_ai_service_health
 from .telemetry import api as collector_api
 from .telemetry import detection_ledger
 from .telemetry.health_page import load_collectors_health
@@ -245,9 +246,34 @@ def healthz():
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, user: str = Depends(require_auth)):
-    incidents = build_index_rows(list_incidents())
+    all_incidents = build_index_rows(list_incidents())
+    status_filter = request.query_params.get("status", "")
+    severity_filter = request.query_params.get("severity", "")
+    query = request.query_params.get("q", "")[:80].strip()
+    if status_filter not in {"", "open", "investigated", "error"}:
+        status_filter = ""
+    if severity_filter not in {"", "high", "medium", "low", "info"}:
+        severity_filter = ""
+    query_folded = query.casefold()
+    incidents = tuple(item for item in all_incidents
+                      if (not status_filter or item.status == status_filter
+                          or (status_filter == "error" and item.status == "error_unrecorded"))
+                      and (not severity_filter or item.severity == severity_filter)
+                      and (not query_folded or query_folded in item.title.casefold()
+                           or query_folded in item.host.casefold()
+                           or query_folded in item.rule.casefold()))
+    summary = {
+        "open": sum(item.status == "open" for item in all_incidents),
+        "investigated": sum(item.status == "investigated" for item in all_incidents),
+        "error": sum(item.status in {"error", "error_unrecorded"} for item in all_incidents),
+        "high": sum(item.severity == "high" for item in all_incidents),
+        "total": len(all_incidents),
+    }
     return templates.TemplateResponse(
-        request, "index.html", {"incidents": incidents, "user": user}
+        request, "index.html", {"incidents": incidents, "summary": summary,
+                                "status_filter": status_filter,
+                                "severity_filter": severity_filter,
+                                "query": query, "user": user}
     )
 
 
@@ -260,8 +286,22 @@ def upload_form(request: Request, user: str = Depends(require_auth)):
 
 @app.get("/collectors", response_class=HTMLResponse)
 def collectors_page(request: Request, user: str = Depends(require_auth)):
+    collectors = load_collectors_health()
+    summary = {
+        "total": len(collectors),
+        "healthy": sum(item.health == "healthy" for item in collectors),
+        "degraded": sum(item.health == "degraded" for item in collectors),
+        "offline": sum(item.health == "offline" for item in collectors),
+    }
     return templates.TemplateResponse(
-        request, "collectors.html", {"collectors": load_collectors_health(), "user": user}
+        request, "collectors.html", {"collectors": collectors, "summary": summary, "user": user}
+    )
+
+
+@app.get("/ai-service", response_class=HTMLResponse)
+def ai_service_page(request: Request, user: str = Depends(require_auth)):
+    return templates.TemplateResponse(
+        request, "ai_service.html", {"ai_service": load_ai_service_health(), "user": user}
     )
 
 

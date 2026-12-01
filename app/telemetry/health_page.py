@@ -24,6 +24,7 @@ _SOURCE_STATES = {
 class SourceHealthView:
     source: str
     state: str
+    tone: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,9 @@ def build_collector_health(rows: Iterable[Dict[str, Any]]) -> Tuple[CollectorHea
         sources = tuple(SourceHealthView(
             _text(item.get("source"), 16),
             item.get("state") if item.get("state") in _SOURCE_STATES else "unknown",
+            "ok" if item.get("state") == "ok" else
+            "warning" if item.get("state") in {"policy_unverified", "wrap_risk", "cleared"}
+            else "offline",
         ) for item in source_rows if isinstance(item, dict))
         source_degraded = any(item.state != "ok" for item in sources)
         if status != "active" or not row.get("last_heartbeat_ts"):

@@ -24,7 +24,7 @@ SOURCE = MAIN.read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
 PREFIX = "/api/collector/v1"
 ANALYST_ROUTES = {("get", "/healthz"), ("get", "/"), ("get", "/upload"), ("post", "/upload"),
-                  ("get", "/collectors"),
+                  ("get", "/collectors"), ("get", "/ai-service"),
                   ("get", "/incident/{incident_id}"), ("post", "/incident/{incident_id}/investigate"),
                   ("post", "/incident/{incident_id}/chat")}
 COLLECTOR_POSTS = ("/enroll", "/batches", "/heartbeat", "/rotate")

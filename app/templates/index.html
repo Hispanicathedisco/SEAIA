@@ -6,6 +6,36 @@
   <p class="page-lead">Incidents raised by the deterministic detection rules from uploaded
     telemetry. Open an incident to review its evidence and run an investigation.</p>
 </header>
+{% if summary is defined %}
+<section class="metric-grid" aria-label="Incident summary">
+  <a class="metric-card" href="/?status=open"><span>Open</span><strong>{{ summary.open }}</strong></a>
+  <a class="metric-card" href="/?status=investigated"><span>Investigated</span><strong>{{ summary.investigated }}</strong></a>
+  <a class="metric-card metric-danger" href="/?status=error"><span>Errors</span><strong>{{ summary.error }}</strong></a>
+  <a class="metric-card metric-danger" href="/?severity=high"><span>High severity</span><strong>{{ summary.high }}</strong></a>
+</section>
+<form class="filter-bar" method="get" action="/">
+  <label for="incident-status">Status</label>
+  <select id="incident-status" name="status">
+    <option value=""{% if not status_filter %} selected{% endif %}>All statuses</option>
+    <option value="open"{% if status_filter == 'open' %} selected{% endif %}>Open</option>
+    <option value="investigated"{% if status_filter == 'investigated' %} selected{% endif %}>Investigated</option>
+    <option value="error"{% if status_filter == 'error' %} selected{% endif %}>Error</option>
+  </select>
+  <label for="incident-severity">Severity</label>
+  <select id="incident-severity" name="severity">
+    <option value=""{% if not severity_filter %} selected{% endif %}>All severities</option>
+    <option value="high"{% if severity_filter == 'high' %} selected{% endif %}>High</option>
+    <option value="medium"{% if severity_filter == 'medium' %} selected{% endif %}>Medium</option>
+    <option value="low"{% if severity_filter == 'low' %} selected{% endif %}>Low</option>
+    <option value="info"{% if severity_filter == 'info' %} selected{% endif %}>Info</option>
+  </select>
+  <label for="incident-query">Search</label>
+  <input id="incident-query" name="q" value="{{ query }}" maxlength="80" placeholder="Host, rule, or title">
+  <button class="button button-secondary" type="submit">Apply filters</button>
+  <a class="filter-clear" href="/">Clear</a>
+  <span class="filter-count">Showing {{ incidents|length }} of {{ summary.total }}</span>
+</form>
+{% endif %}
 {% if incidents %}
 <section class="card" aria-labelledby="incident-list-heading">
   <h2 id="incident-list-heading" class="visually-hidden">Incident list</h2>
@@ -20,11 +50,11 @@
         {% for i in incidents %}
         <tr>
           <td class="cell-nowrap"><a href="/incident/{{ i.id }}">{{ i.id }}</a></td>
-          <td>{{ i.rule }}</td>
-          <td>{{ i.host }}</td>
-          <td>{{ i.pid if i.pid is not none else '' }}</td>
-          <td><span class="badge {{ i.severity_class }}">{{ i.severity }}</span></td>
-          <td><span class="badge {{ i.status_class }}">{{ i.status }}</span></td>
+          <td class="cell-rule"><span>{{ i.rule }}</span></td>
+          <td class="cell-host">{{ i.host }}</td>
+          <td class="cell-nowrap">{{ i.pid if i.pid is not none else '—' }}</td>
+          <td class="cell-nowrap"><span class="badge {{ i.severity_class }}">{{ i.severity }}</span></td>
+          <td class="cell-nowrap"><span class="badge {{ i.status_class }}">{{ i.status }}</span></td>
           <td class="cell-title"><a href="/incident/{{ i.id }}">{{ i.title or ('Incident ' ~ i.id) }}</a></td>
         </tr>
         {% endfor %}
@@ -35,8 +65,13 @@
 {% else %}
 <section class="card empty-state" aria-labelledby="empty-heading">
   <h2 id="empty-heading">No incidents to show</h2>
+  {% if summary is defined and summary.total %}
+  <p>No incidents match the selected filters.</p>
+  <a class="button button-secondary" href="/">Clear filters</a>
+  {% else %}
   <p>No incidents yet. Upload telemetry to create one.</p>
   <a class="button button-primary" href="/upload">Upload Telemetry</a>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

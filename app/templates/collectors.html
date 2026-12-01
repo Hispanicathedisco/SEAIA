@@ -5,13 +5,21 @@
   <h1>Collectors</h1>
   <p class="page-lead">Read-only health information reported by enrolled Windows collectors.</p>
 </header>
+{% if summary is defined %}
+<section class="metric-grid" aria-label="Collector summary">
+  <div class="metric-card"><span>Total collectors</span><strong>{{ summary.total }}</strong></div>
+  <div class="metric-card"><span>Healthy</span><strong>{{ summary.healthy }}</strong></div>
+  <div class="metric-card metric-warning"><span>Degraded</span><strong>{{ summary.degraded }}</strong></div>
+  <div class="metric-card metric-danger"><span>Offline</span><strong>{{ summary.offline }}</strong></div>
+</section>
+{% endif %}
 {% if collectors %}
 <section class="collector-grid" aria-label="Collector health">
 {% for c in collectors %}
   <article class="card collector-card">
     <div class="collector-heading">
       <h2>{{ c.display_name }}</h2>
-      <span class="badge {{ c.health_class }}">{{ c.health }}</span>
+      <span class="badge {{ c.health_class }}"><span class="status-dot" aria-hidden="true"></span>{{ c.health }}</span>
     </div>
     <dl class="meta-grid">
       <div class="meta-item"><dt class="meta-label">Host</dt><dd class="meta-value">{{ c.host_label }}</dd></div>
@@ -22,9 +30,9 @@
       <div class="meta-item"><dt class="meta-label">Last seen</dt><dd class="meta-value">{{ c.last_seen }}</dd></div>
     </dl>
     {% if c.sources %}
-    <h3>Sources</h3>
-    <ul class="source-list">
-      {% for s in c.sources %}<li><span>{{ s.source }}</span><span>{{ s.state }}</span></li>{% endfor %}
+    <h3>Source coverage</h3>
+    <ul class="source-list source-visual">
+      {% for s in c.sources %}<li><span><span class="source-dot source-{{ s.tone }}" aria-hidden="true"></span>{{ s.source }}</span><span>{{ s.state }}</span></li>{% endfor %}
     </ul>
     {% endif %}
   </article>

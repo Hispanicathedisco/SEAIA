@@ -47,7 +47,8 @@ ALLOWED_CLASS_TOKENS = {
     "brand-sub", "nav", "nav-link", "signed-in", "content", "page-header", "page-lead",
     "back-link", "card", "action-card", "action-note", "meta-grid", "meta-item",
     "meta-label", "meta-value", "visually-hidden", "table-scroll", "data-table",
-    "data-table-wide", "cell-nowrap", "cell-title", "button", "button-primary",
+    "data-table-wide", "cell-nowrap", "cell-title", "cell-rule", "cell-host", "button",
+    "button-primary",
     "report-summary", "report-meta", "report-list", "uncertainty", "panel-tag",
     "empty-state", "field-label", "field-help", "code-sample", "form-actions", "notice",
     "notice-warning",
@@ -395,12 +396,15 @@ def test_scan_is_bounded_to_the_newest_five_rows():
 
 def test_template_context_variables_are_exactly_the_narrow_set():
     # Names each template itself reads from its context. incident.html reads
-    # only `page`; index.html only `incidents`; `user` is read by base.html.
+    # only `page`; dashboard templates read their narrowly scoped view data;
+    # `user` is read by base.html.
     env = jinja_env()
     for name, expected in (("incident.html", {"page", "chat", "investigation_csrf"}),
-                           ("index.html", {"incidents"}),
+                           ("index.html", {"incidents", "summary", "status_filter",
+                                           "severity_filter", "query"}),
                            ("base.html", {"user"}),
-                           ("collectors.html", {"collectors"}),
+                           ("collectors.html", {"collectors", "summary"}),
+                           ("ai_service.html", {"ai_service"}),
                            ("upload.html", {"csrf_token"})):
         source, _, _ = env.loader.get_source(env, name)
         assert meta.find_undeclared_variables(env.parse(source)) == expected, name
@@ -711,7 +715,8 @@ def test_index_page_escapes_and_uses_fixed_classes():
 
 def test_jinja_autoescape_is_on_for_every_template_and_actually_escapes():
     env = jinja_env()
-    for name in ("base.html", "incident.html", "index.html", "upload.html", "collectors.html"):
+    for name in ("base.html", "incident.html", "index.html", "upload.html", "collectors.html",
+                 "ai_service.html"):
         assert env.autoescape(name) is True
     assert env.from_string("{{ x }}").render(x="<b>") == "&lt;b&gt;"
 
